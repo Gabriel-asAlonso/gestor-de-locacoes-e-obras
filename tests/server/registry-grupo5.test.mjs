@@ -25,7 +25,21 @@ test('fornecedor: cria (201) só com nome', () => {
 });
 
 test('despesa: cria (201) com código, saldo e status derivados', async () => {
-  const res = await post(app, '/api/despesas', baseExpense, auth);
+  const res = await post(app, '/api/despesas', {
+    ...baseExpense,
+    competencia: '2026-05',
+    previsaoPagamento: '2026-05-08',
+    alocacaoTipo: 'Contrato',
+    alocacaoReferencia: 'CTR-QA-001',
+    tipoLancamento: 'Única',
+    recorrencia: 'Sem recorrência',
+    tipoDocumento: 'Nota fiscal',
+    numeroDocumento: 'NF-QA-001',
+    dataEmissao: '2026-05-01',
+    anexoNome: 'nota-fiscal-qa.pdf',
+    contaDescricaoPrevista: 'Banco Operacional',
+    observacoes: 'Metadados da despesa preservados.',
+  }, auth);
   assert.equal(res.status, 201, JSON.stringify(res.body));
   assert.match(res.body.codigo, /^PAG-\d+$/);
   assert.equal(res.body.valor, '780.00');
@@ -34,6 +48,18 @@ test('despesa: cria (201) com código, saldo e status derivados', async () => {
   assert.equal(res.body.statusDerivado, 'Vencido');    // vencimento no passado, sem pagamento
   assert.equal(res.body.fornecedorNome, 'Manutenção Nova Chave');
   assert.equal(res.body.categoriaNome, 'Manutenção');
+  assert.equal(res.body.competencia, '2026-05');
+  assert.equal(res.body.previsaoPagamento, '2026-05-08');
+  assert.equal(res.body.alocacaoTipo, 'Contrato');
+  assert.equal(res.body.alocacaoReferencia, 'CTR-QA-001');
+  assert.equal(res.body.tipoLancamento, 'Única');
+  assert.equal(res.body.recorrencia, 'Sem recorrência');
+  assert.equal(res.body.tipoDocumento, 'Nota fiscal');
+  assert.equal(res.body.numeroDocumento, 'NF-QA-001');
+  assert.equal(res.body.dataEmissao, '2026-05-01');
+  assert.equal(res.body.anexoNome, 'nota-fiscal-qa.pdf');
+  assert.equal(res.body.contaDescricaoPrevista, 'Banco Operacional');
+  assert.equal(res.body.observacoes, 'Metadados da despesa preservados.');
 });
 
 test('despesa: fornecedor inexistente devolve 404', async () => {

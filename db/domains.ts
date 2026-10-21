@@ -22,5 +22,6 @@ export const domains = {
   diario: ['atualizacao', 'ocorrencia', 'pendencia', 'arquivo'],
   severidade: ['informativa', 'atencao', 'critica'],
   documento: ['referenciado', 'disponivel', 'retirado'],
+  migracaoCategoria: ['sem_local', 'divergencia', 'dado_ausente', 'documento', 'qualidade_planilha'],
 } as const;
 export type DomainCode<K extends keyof typeof domains> = (typeof domains)[K][number];

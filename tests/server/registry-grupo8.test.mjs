@@ -70,6 +70,8 @@ test('contratação: pagamento parcial reduz o saldo e marca parcialmente pago',
   assert.equal(updated.pago, '4000.00');
   assert.equal(updated.saldo, '6000.00');
   assert.equal(updated.statusDerivado, 'Parcialmente pago');
+  assert.equal(updated.dataUltimoPagamento, '2026-07-10');
+  assert.equal(updated.pagamentos.length, 1);
 });
 
 test('contratação: pagamento acima do saldo devolve 422', async () => {

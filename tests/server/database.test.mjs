@@ -27,7 +27,7 @@ test('migrations criam o schema a partir do zero', () => {
     const tables = sqlite
       .prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type='table' AND substr(name,1,2)!='__' AND substr(name,1,7)!='sqlite_'")
       .get();
-    assert.equal(tables.n, 39); // inclui a associação explícita usuário-permissão da Fase 4
+    assert.equal(tables.n, 40); // inclui a associação usuário-permissão da Fase 4 e as pendências de migração (0014)
   } finally {
     sqlite.close();
   }

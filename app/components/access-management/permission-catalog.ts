@@ -29,6 +29,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { code: 'imobiliarias:criar', label: 'Criar imobiliárias', description: 'Cadastrar imobiliárias.' },
       { code: 'contratos:ler', label: 'Visualizar contratos', description: 'Consultar contratos e composição.' },
       { code: 'contratos:criar', label: 'Criar contratos', description: 'Cadastrar contratos de locação.' },
+      { code: 'contratos:editar', label: 'Editar contratos', description: 'Corrigir vigência, valores e condições de contratos ativos.' },
     ],
   },
   {
@@ -82,6 +83,8 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { code: 'permissoes:editar', label: 'Administrar permissões', description: 'Conceder e remover acessos delegáveis.' },
       { code: 'logs:auditoria:ler', label: 'Consultar auditoria', description: 'Consultar ações e alterações registradas no sistema.' },
       { code: 'logs:tecnicos:ler', label: 'Consultar logs técnicos', description: 'Acessar diagnósticos internos; recomendado somente para Master e suporte técnico.' },
+      { code: 'migracoes:ler', label: 'Visualizar migrações', description: 'Consultar as pendências deixadas pela importação de dados do cliente.' },
+      { code: 'migracoes:resolver', label: 'Resolver migrações', description: 'Marcar pendências de migração como resolvidas ou reabri-las.' },
     ],
   },
 ];

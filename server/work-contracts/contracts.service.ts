@@ -43,12 +43,14 @@ async function presentAll(obraId: string) {
     const reference = today();
     return rows.map((row) => {
       const state = states.get(row.id)!;
+      const reversedPaymentIds = new Set(state.pagamentos.filter((payment) => payment.estornoDeId).map((payment) => payment.estornoDeId));
+      const effectivePayments = state.pagamentos.filter((payment) => !payment.estornoDeId && !reversedPaymentIds.has(payment.id));
       return {
         id: row.id, codigo: row.codigo, obraId: row.obraId, tipoFornecimento: row.tipoFornecimento, dataContratacao: row.dataContratacao,
         fornecedorId: row.fornecedorId, fornecedorNome: row.fornecedorNome, descricao: row.descricao, valorContratado: row.valorContratado,
         vencimento: row.vencimento, observacoes: row.observacoes ?? null,
         pago: money(state.pagoCents), saldo: money(state.saldoCents), statusDerivado: supplierStatus(state.pagoCents, Math.round(Number(row.valorContratado) * 100), row.vencimento, reference),
-        dataUltimoPagamento: state.dataPagamento,
+        dataUltimoPagamento: effectivePayments.at(-1)?.dataPagamento ?? null,
         pagamentos: state.pagamentos.map((payment) => ({
           id: payment.id, dataPagamento: payment.dataPagamento, valor: money(payment.valorCents), observacoes: payment.observacoes,
           estornoDeId: payment.estornoDeId, motivoEstorno: payment.motivoEstorno,
