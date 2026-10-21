@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 const folder = new URL('../drizzle/', import.meta.url);
 interface MigrationEntry { idx: number; tag: string; when: number }
+interface AppliedMigration { id: number; tag: string; hash: string; created_at: number }
 // 0009 was executed once locally before its SQL file was normalised. Keeping the
 // exact historical checksum as an explicit alias lets that database advance
 // without rewriting migration history. No other checksum mismatch is accepted.
@@ -13,6 +14,45 @@ const compatibleHistoricalHashes: Readonly<Record<string, readonly string[]>> = 
 function migrationHashMatches(tag: string, expected: string, stored: unknown): boolean {
   const storedHash = String(stored);
   return storedHash === expected || !!compatibleHistoricalHashes[tag]?.includes(storedHash);
+}
+
+function readAndValidateAppliedMigrations(sqlite: DatabaseSync, files: ReturnType<typeof migrationFiles>): AppliedMigration[] {
+  let applied: AppliedMigration[];
+  try {
+    applied = sqlite.prepare('SELECT id, tag, hash, created_at FROM __drizzle_migrations ORDER BY id').all() as unknown as AppliedMigration[];
+  } catch (error) {
+    throw new Error('Banco não inicializado: histórico de migrations ausente.', { cause: error });
+  }
+  for (const [index, row] of applied.entries()) {
+    const file = files[index];
+    const hashIsCompatible = !!file && migrationHashMatches(file.tag, file.hash, row.hash);
+    if (!file || row.id !== file.idx || row.tag !== file.tag || !hashIsCompatible) {
+      throw new Error('Histórico de migrations divergiu; não altere migrations já aplicadas.');
+    }
+  }
+  return applied;
+}
+
+/** Strict startup verification: a healthy database must be exactly at the code's migration head. */
+export function assertMigrationsReady(sqlite: DatabaseSync) {
+  const files = migrationFiles();
+  const applied = readAndValidateAppliedMigrations(sqlite, files);
+  if (applied.length !== files.length) {
+    const pending = files.slice(applied.length).map(file => file.tag).join(', ');
+    throw new Error(`Migrations pendentes: ${pending || 'histórico além da versão suportada'}.`);
+  }
+
+  const requiredTables = ['usuarios', '__auth_revocations', 'carteiras', 'contratos', 'cobrancas', 'despesas', 'obras', 'migracao_pendencias'];
+  const existing = new Set(sqlite.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(row => String(row['name'])));
+  const missing = requiredTables.filter(table => !existing.has(table));
+  if (missing.length) throw new Error(`Schema incompleto; tabelas ausentes: ${missing.join(', ')}.`);
+
+  const foreignKeyViolations = sqlite.prepare('PRAGMA foreign_key_check').all();
+  if (foreignKeyViolations.length) throw new Error(`Banco contém ${foreignKeyViolations.length} violação(ões) de chave estrangeira.`);
+  const integrity = String(sqlite.prepare('PRAGMA integrity_check').get()?.['integrity_check']);
+  if (integrity !== 'ok') throw new Error(`Verificação de integridade do banco falhou: ${integrity}.`);
+
+  return { tag: files.at(-1)?.tag ?? null, migrations: applied.length };
 }
 export function migrationFiles() {
   const journal = JSON.parse(readFileSync(new URL('meta/_journal.json',folder),'utf8')) as { entries: MigrationEntry[] };
@@ -27,12 +67,7 @@ export function migrate(sqlite: DatabaseSync) {
   sqlite.exec('BEGIN IMMEDIATE');
   try {
     sqlite.exec('CREATE TABLE IF NOT EXISTS __drizzle_migrations (id INTEGER PRIMARY KEY, tag TEXT NOT NULL UNIQUE, hash TEXT NOT NULL, created_at INTEGER NOT NULL)');
-    const applied = sqlite.prepare('SELECT * FROM __drizzle_migrations ORDER BY id').all();
-    for (const [index,row] of applied.entries()) {
-      const file = files[index];
-      const hashIsCompatible = !!file && migrationHashMatches(file.tag, file.hash, row['hash']);
-      if (!file || row['id']!==file.idx || row['tag']!==file.tag || !hashIsCompatible) throw new Error('Historico de migrations divergiu; nao altere migrations ja aplicadas.');
-    }
+    const applied = readAndValidateAppliedMigrations(sqlite, files);
     for (const file of files.slice(applied.length)) {
       for (const statement of file.content.split('--> statement-breakpoint').filter(s=>s.trim())) sqlite.exec(statement);
       sqlite.prepare('INSERT INTO __drizzle_migrations(id,tag,hash,created_at) VALUES(?,?,?,?)').run(file.idx,file.tag,file.hash,file.when);
