@@ -5,6 +5,8 @@
  */
 import { sql } from 'drizzle-orm';
 import { openDatabase, databasePath, type WriteContext } from '../../db/index.ts';
+import { openSqlite } from '../../db/local.ts';
+import { assertMigrationsReady } from '../../db/migrations.ts';
 import { requestContext } from '../observability/context.ts';
 import { logger } from '../common/logger.ts';
 import { EVENTS } from '../observability/event-codes.ts';
@@ -90,14 +92,16 @@ export async function pingDatabase(): Promise<boolean> {
 
 /** Startup guard: fails clearly when migrations have not been applied. */
 export async function assertSchemaReady(): Promise<void> {
+  const sqlite = openSqlite();
   try {
-    await withRead((db) => db.get(sql`select 1 from usuarios limit 1`));
-    await withRead((db) => db.get(sql`select 1 from __auth_revocations limit 1`));
+    assertMigrationsReady(sqlite);
   } catch (error) {
     throw new Error(
-      'Banco não inicializado ou migrations pendentes (usuarios/sessões). Execute `npm run db:migrate` antes de iniciar o backend.',
+      'Banco não inicializado, incompatível ou com migrations pendentes. Execute `npm run db:migrate` antes de iniciar o backend.',
       { cause: error },
     );
+  } finally {
+    sqlite.close();
   }
 }
 
