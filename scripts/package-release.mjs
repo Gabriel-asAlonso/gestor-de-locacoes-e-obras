@@ -48,7 +48,12 @@ if (archiveListResult.status !== 0) {
 }
 
 const entries = String(archiveListResult.stdout).split(/\r?\n/).filter(Boolean);
-const forbidden = entries.filter((entry) => /(?:^|\/)(?:\.git(?:\/|$)|\.env(?:\.|$)|\.data(?:\/|$)|node_modules(?:\/|$)|migracao\/dados(?:\/|$)|\.claude(?:\/|$)|\.openai(?:\/|$)|\.vinext(?:\/|$)|dist(?:\/|$)|\.wrangler(?:\/|$)|\.sites-runtime(?:\/|$)|outputs(?:\/|$)|work(?:\/|$))|\.(?:sqlite|sqlite-shm|sqlite-wal|db|pem|key|p12|pfx)$/i.test(entry));
+const forbidden = entries.filter((entry) => {
+  const hasPrivateEnv = /(?:^|\/)\.env(?!\.example(?:\/|$))(?:[./]|$)/i.test(entry);
+  const hasForbiddenPath = /(?:^|\/)(?:\.git(?:\/|$)|\.data(?:\/|$)|node_modules(?:\/|$)|migracao\/dados(?:\/|$)|\.claude(?:\/|$)|\.openai(?:\/|$)|\.vinext(?:\/|$)|dist(?:\/|$)|\.wrangler(?:\/|$)|\.sites-runtime(?:\/|$)|outputs(?:\/|$)|work(?:\/|$))/i.test(entry);
+  const hasSensitiveExtension = /\.(?:sqlite|sqlite-shm|sqlite-wal|db|pem|key|p12|pfx)$/i.test(entry);
+  return hasPrivateEnv || hasForbiddenPath || hasSensitiveExtension;
+});
 if (forbidden.length) {
   rmSync(outputPath, { force: true });
   throw new Error(`Pacote recusado; conteúdo proibido encontrado: ${forbidden.slice(0, 10).join(', ')}`);
