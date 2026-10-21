@@ -1,6 +1,6 @@
 # Contrato da API — Locações e Obras
 
-Data: 14/09/2026. Versão: proposta de contrato 1.0. Situação: aguardando validação de negócio.
+Data: 14/09/2026. Versão: proposta de contrato 1.1. Situação: D16 validada em 21/10/2026; demais decisões seguem conforme a seção 13.
 
 Referências: `MAPEAMENTO-FUNCIONAL-E-DADOS-MOCKADOS.md`, `MODELAGEM-BANCO-DE-DADOS-PARA-VALIDACAO.md` e `IMPLEMENTACAO-BANCO-DE-DADOS.md`.
 
@@ -11,7 +11,7 @@ Este documento define **o contrato da API** que substituirá os dados mockados d
 O contrato deriva das três fontes já validadas/documentadas:
 
 - **Mapeamento funcional:** telas, ações, filtros, fluxos e regras do produto. A interface que consumirá esta API é o front-end **React** em `app/` (`app/page.tsx` e componentes irmãos) — direção única do projeto. As três fontes de referência descrevem o mesmo domínio; a versão React pode expor alguns campos, filtros e diálogos a mais, a confirmar contra `app/` na implementação.
-- **Modelagem de dados:** 38 entidades (E01–E38), chaves, FKs, movimentos, históricos e as decisões pendentes D01–D20.
+- **Modelagem de dados:** 38 entidades (E01–E38), chaves, FKs, movimentos, históricos e as decisões D01–D20; D16 está resolvida por este contrato.
 - **Implementação do banco:** 37 entidades criadas em SQLite/Drizzle, precisão fixa (centavos), auditoria transacional, imutabilidade de movimentos e exclusão RESTRICT.
 
 ### 1.1 Legenda (mantida das etapas anteriores)
@@ -165,7 +165,7 @@ Enums são **códigos estáveis sem acento** no transporte; o rótulo em portugu
 - **locatario.tipo_pessoa**: `PF`, `PJ`.
 - **forma_pagamento (prevista/efetiva)**: `boleto`, `pix`, `transferencia`.
 - **negociacao.motivo** (4 opções normalizadas — D07): valores atuais mapeados para códigos estáveis; “outro” não abre complemento hoje.
-- **documento.estado** (S/D16): `referenciado`, `disponivel`, `retirado`.
+- **documento.estado** (D16 resolvida): `referenciado`, `disponivel`, `retirado`.
 - **movimento.natureza (derivada):** `original`, `estorno`.
 
 ---
@@ -422,7 +422,7 @@ Corpo (criar):
 
 `encargos[]` (E13): `{ ordem, nome, natureza: 'aluguel'|'encargo', valorBase? }`. `valorBase` **NULL** significa “ainda a definir antes de emitir” (não buscar preço em mock). No máximo uma regra de natureza `aluguel` por contrato (D05); regra `aluguel` não carrega `valorBase` (vem de `aluguelMensal`).
 
-Campos modelados sem uso (garantia, multa, juros, assinatura, `paymentReference`, `firstChargeRule`, `documentName`, `occupancyDate`, `purpose`): fora do contrato inicial (D03/D05/D16).
+Campos modelados sem uso (garantia, multa, juros, assinatura como dado cadastral, `paymentReference`, `firstChargeRule`, `occupancyDate`, `purpose`): fora do contrato inicial (D03/D05). `documentName` não é persistido no contrato; o instrumento assinado usa o vínculo documental `contrato_assinado` de 4.27.
 
 Query específica: `carteiraId`, `imovelId`, `locatarioId`, `unidadeId`, `estado`. Pesquisa: código, locatário, imóvel, unidades. Erros: `409` (regras de vigência/exclusividade se D03/D04 exigirem), `422` (unidade de outro imóvel; ativar sem ao menos uma unidade; editar fora de rascunho). Efeitos colaterais atuais (ocupar unidades, incrementar contador) deixam de existir como escrita manual: ocupação é D03; contador é derivado.
 
@@ -467,7 +467,8 @@ Corpo (criar):
 | `formaPagamento` | Opcional | enum | Pix/transferência/boleto |
 | `contaFinanceiraId` | Opcional (D12) | UUID | FK contas |
 | `referencia` | Opcional | string(250) | — |
-| `creditDate/discount/interest/thirdPartyPayer/proofName/note` | Proibido/adiado | — | Zerados/iguais hoje; entram só com D09/D12/D16 |
+| `creditDate/discount/interest/thirdPartyPayer/note` | Proibido/adiado | — | Zerados/iguais hoje; entram só com D09/D12 |
+| `proofName` | Proibido | — | Não persistir nome solto; o comprovante usa o vínculo documental de 4.27 |
 
 `alocacoes[]` (E17): cada linha aponta para **um** alvo — `{ cobrancaItemId, valor }` **ou** `{ negociacaoParcelaId, valor }` (XOR). O alvo deve pertencer à cobrança; nenhum alvo pode receber acima do seu saldo. Com acordo vigente, as alocações vão às **parcelas**; sem acordo, aos **itens** (D07). **Prévia (S):** `GET /api/cobrancas/:id/recebimentos/previa?valor=…` devolve a distribuição sugerida por vencimento (corrigindo a divergência atual “ordem do array vs vencimento”, mapeamento 9), que o cliente pode ajustar.
 
@@ -621,7 +622,7 @@ Aninhado. Telas: aba Fornecedores, modais “Cadastrar fornecedor” e “Regist
 
 Endpoints: `GET`, `GET /:id`, `POST`, `POST /:id/pagamentos`, `POST /:id/pagamentos/:pagId/estornar`.
 
-Corpo (criar): `{ fornecedorId (ou fornecedorNome para criar novo — S), tipoFornecimento? (servico default), descricao (obrig — objeto contratado), valorContratado (obrig, > 0), dataContratacao (obrig, date), vencimento (obrig, date), observacoes? }`. `pagamentos` reutiliza o mecanismo de 4.12 (`pagamentos_despesa`): `{ dataPagamento, valor (>0, ≤ saldo → 422), observacoes?, documento? }`. **Status/pago/saldo derivados**. Pagamentos **não** somam automaticamente a `spent`/caixa (D10). O `documents[]` (comprovante) é só nome hoje → vira vínculo documental referenciado (4.27, D16). Query: `status`, `fornecedorId`.
+Corpo (criar): `{ fornecedorId (ou fornecedorNome para criar novo — S), tipoFornecimento? (servico default), descricao (obrig — objeto contratado), valorContratado (obrig, > 0), dataContratacao (obrig, date), vencimento (obrig, date), observacoes? }`. `pagamentos` reutiliza o mecanismo de 4.12 (`pagamentos_despesa`): `{ dataPagamento, valor (>0, ≤ saldo → 422), observacoes?, documento? }`. **Status/pago/saldo derivados**. Pagamentos **não** somam automaticamente a `spent`/caixa (D10). O comprovante deixa de ser nome solto e passa a persistir conteúdo real e vínculo tipado (4.27, D16). Query: `status`, `fornecedorId`.
 
 ### 4.22 Obras — Participações e aportes — `/api/obras/:obraId/participacoes` e `/aportes` (E27/E28/E29/E30/E31, D13)
 
@@ -647,7 +648,7 @@ Tela: modal “Realizar ajuste de caixa”. Movimento assinado. Endpoints: `GET`
 
 ### 4.24 Obras — Diário — `/api/obras/:obraId/diario` (E33)
 
-Tela: aba Diário, modal “Registrar no diário”, arquivos recentes. **Append-only**: `GET`, `GET /:id`, `POST`. Sem `PATCH`/`DELETE` (retificação = nova entrada). Corpo: `{ tipo? (atualizacao default), titulo (obrig), descricao (obrig), ocorridoEm? (default = instante do servidor — **não** hora fixa), files? (nomes → vínculos referenciados, D16) }`. **Autor** vem do usuário autenticado (não o responsável da obra). Entradas automáticas (concluir atividade, pagar fornecedor, aporte, ajuste, progresso) são geradas pelo servidor nessas ações e podem referenciar um evento de auditoria. Query: `tipo`, `dataInicio`/`dataFim`.
+Tela: aba Diário, modal “Registrar no diário”, arquivos recentes. **Append-only**: `GET`, `GET /:id`, `POST`. Sem `PATCH`/`DELETE` (retificação = nova entrada). Corpo: `{ tipo? (atualizacao default), titulo (obrig), descricao (obrig), ocorridoEm? (default = instante do servidor — **não** hora fixa), files? }`; cada item de `files` é upload com conteúdo real e vínculo tipado (D16), nunca apenas nome. **Autor** vem do usuário autenticado (não o responsável da obra). Entradas automáticas (concluir atividade, pagar fornecedor, aporte, ajuste, progresso) são geradas pelo servidor nessas ações e podem referenciar um evento de auditoria. Query: `tipo`, `dataInicio`/`dataFim`.
 
 ### 4.25 Obras — Pendências — `/api/obras/:obraId/pendencias` (E34, D14)
 
@@ -657,13 +658,29 @@ Tela: Resumo, contadores. Endpoints: `GET`, `POST`, `PATCH /:id`, `POST /:id/res
 
 **Todo o recurso é condicional a D15.** Só existe se “Próximos compromissos” forem eventos independentes; se forem projeções de atividades/pagamentos, **não há recurso** — vira consulta (8.2). Enquanto D15 não decidir, expor apenas a **leitura projetada** no painel de obras. Se aprovado como agenda: CRUD com `{ data, titulo, descricao }`.
 
-### 4.27 Documentos — `/api/documentos` (E36/E37, **D16**)
+### 4.27 Documentos — persistência aprovada (E36/E37, **D16 resolvida**)
 
-Finalidade: metadados/versões de arquivo e vínculos tipados. Hoje os anexos são **só nomes** (sem binário/URL). O contrato inicial trabalha em estado `referenciado`; upload real é D16.
+Todos os seletores de arquivo ativos na entrega persistem os bytes reais. Salvar apenas nome, caminho local ou URL `blob:` é proibido. A decisão abrange imóveis, unidades, locatários, contratos, cobranças, itens de cobrança, recebimentos, negociações e despesas; o Diário de Obras e pagamentos de despesa continuam no mesmo mecanismo documental.
 
-Endpoints: `GET /:id`, `POST` (registrar referência), `POST /:id/disponibilizar` (após ingestão verificada — D16), `POST /:id/retirar`, `POST /:id/vinculos` (vincular a um alvo), `DELETE /:id/vinculos/:vinculoId` (desvincular provisório — política D16).
+| Alvo | Papel/categoria | Cardinalidade visível |
+| --- | --- | --- |
+| Imóvel | seis tópicos patrimoniais já definidos | múltiplos por tópico |
+| Unidade | `anexo` | múltiplos |
+| Locatário | `anexo` | múltiplos |
+| Contrato | `contrato_assinado` | um ativo; substituição preserva histórico |
+| Cobrança | `anexo` | múltiplos |
+| Item de cobrança | `documento_suporte` | um ativo por item; substituição preserva histórico |
+| Recebimento | `comprovante` | um ativo; estorno não apaga o documento |
+| Negociação | `acordo` | um ativo por versão da negociação |
+| Despesa | `anexo` | um ativo; pagamentos podem manter comprovantes próprios |
 
-Corpo (criar referência): `{ nomeOriginal (obrig) }`. Disponibilização real (D16, fluxo S): `POST /api/documentos` retorna, quando o upload for aprovado, uma **URL pré-assinada** para envio direto ao storage; `disponibilizar` confirma `mime`, `tamanho`, `chaveArmazenamento`, `hash`. **Nada de arquivo falso** para nomes de mock. Vínculo (E37): `{ documentoId, alvo: exatamente um de (despesaId | pagamentoDespesaId | diarioId) }` (XOR, `422` senão). Alvos novos (imóvel, contrato, recibo) só após D16.
+Rotas dos pais seguem um padrão único: `GET /api/<recurso>/:id/documentos`, `POST /api/<recurso>/:id/documentos` com `multipart/form-data` (`arquivo`, `papel` e, para imóvel, `topico`) e `DELETE /api/<recurso>/:id/documentos/:documentoId` para retirada lógica. Itens usam `/api/cobrancas/:id/itens/:itemId/documentos`. Conteúdo é obtido por `GET /api/documentos/:id/conteudo`.
+
+O vínculo usa FKs tipadas e exige exatamente um alvo; não será usado par textual `tipo/id` sem integridade referencial. A API permite múltiplos documentos históricos, mas controles de arquivo único retornam apenas o ativo do papel correspondente. Substituir cria novo documento e retira logicamente o anterior na mesma operação de vínculo.
+
+Upload e vínculo de metadados são transacionais; falha do banco remove o blob órfão. Formatos, tamanho, MIME e assinatura básica do conteúdo são validados. Downloads usam `Content-Disposition: attachment`, `Cache-Control: private, no-store` e a permissão de leitura do recurso pai. Criar, substituir ou retirar exige a permissão de escrita correspondente ao pai; `documentos:ler/gerir` isoladamente não concede acesso a outro módulo.
+
+O estado `referenciado` permanece apenas para registros legados importados sem conteúdo. A interface não os apresenta como arquivo disponível e não confirma upload até receber sucesso da API.
 
 ### 4.28 Auditoria — `/api/auditoria` (E38)
 
@@ -847,14 +864,14 @@ Alinhado à seção 11 da modelagem — o contrato **não** perpetua os defeitos
 - Fornecedor duplicado entre Despesas e Obras → **cadastro único** (D08) + contratação especializada.
 - Aporte contado duas vezes (WorkFinancialEntry) → financeiro é **projeção** de `aporte_pagamentos`.
 - Diário com autor/hora fixos → **autor = usuário do token**, instante do servidor.
-- Nomes de arquivo sem binário → documento **referenciado**, sem mime/tamanho/chave fabricados (D16).
+- Nomes legados sem binário → documento **referenciado e indisponível**; novos uploads sempre persistem bytes e vínculo tipado (D16 resolvida).
 - Datas fixas de agosto → **proibidas como default** (D19).
 
 ---
 
-## 13. Decisões pendentes que travam partes do contrato
+## 13. Decisões de negócio
 
-Endpoints marcados abaixo **não** devem ser implementados antes da decisão. Os demais podem ser planejados/implementados em ondas (modelagem 14; mapeamento 27).
+Endpoints ainda pendentes **não** devem ser implementados antes da decisão. D16 está resolvida e pode ser implementada conforme 4.27.
 
 | Decisão | Trava | O que muda no contrato |
 | --- | --- | --- |
@@ -873,7 +890,7 @@ Endpoints marcados abaixo **não** devem ser implementados antes da decisão. Os
 | D13 sócios | `/socios`, participações, aportes, rateio | Identidade global, vigência, algoritmo de centavos, cancelamento de aporte |
 | D14 pendências | `resolver`, relação alerta↔pendência | O que “resolver” significa, reabertura, histórico de reconhecimento |
 | D15 compromissos | `/obras/:id/compromissos` inteiro | Recurso existe **só** se for agenda independente; senão vira consulta |
-| D16 documentos | `/api/documentos`, upload, alvos | Telas com anexo, retenção, storage, categorias, URL pré-assinada |
+| D16 documentos — **resolvida em 21/10/2026** | Nenhuma trava restante | Persistência real para imóveis, unidades, locatários, contratos, cobranças/itens, recebimentos, negociações e despesas; vínculos tipados, retirada lógica, storage local configurável e permissão herdada do recurso pai |
 | D17 histórico cadastral | detalhe/relatórios | Se relatório reproduz nome/endereço da emissão (snapshot na emissão) |
 | D18 unicidades | `409` de documento/nome de unidade | Escopo de unicidade, máscaras, normalização |
 | D19 datas/fuso | defaults de data, status temporal, dashboards | Fim das datas de agosto; fuso de apresentação; carga |

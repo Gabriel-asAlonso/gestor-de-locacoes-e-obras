@@ -37,3 +37,28 @@ Este documento define o processo obrigatório para gerar uma entrega. Não compa
 
 O arquivo é gerado a partir do commit atual por `git archive`. Arquivos ignorados, alterações não commitadas e itens marcados com `export-ignore` em `.gitattributes` não entram na entrega.
 
+## 5. Escopo documental aprovado — D16
+
+Nesta entrega, todos os controles de arquivo abaixo devem persistir conteúdo real. Nenhum deles pode terminar a homologação armazenando somente o nome do arquivo.
+
+| Recurso | Escopo aprovado | Homologado |
+| --- | --- | --- |
+| Imóveis | múltiplos arquivos nos seis tópicos patrimoniais | [ ] |
+| Unidades | múltiplos anexos gerais | [ ] |
+| Locatários | múltiplos anexos gerais | [ ] |
+| Contratos | instrumento assinado, com substituição histórica | [ ] |
+| Cobranças | anexos gerais | [ ] |
+| Itens de cobrança | documento de suporte por item | [ ] |
+| Recebimentos | comprovante | [ ] |
+| Negociações | documento do acordo por versão | [ ] |
+| Despesas | anexo da obrigação | [ ] |
+
+Critérios obrigatórios para marcar cada linha:
+
+- [ ] Upload confirmado pela API e mantido após recarregar a página.
+- [ ] Download devolve os mesmos bytes e nome esperado.
+- [ ] Retirada é lógica e não apaga histórico financeiro/auditável.
+- [ ] Falha de vínculo não deixa arquivo órfão no storage.
+- [ ] Usuário sem permissão do recurso pai recebe `403` na listagem, upload, download e retirada.
+- [ ] Extensão, MIME, assinatura e limite de 10 MB são validados no servidor.
+
