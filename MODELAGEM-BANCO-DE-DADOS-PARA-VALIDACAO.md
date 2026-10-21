@@ -153,8 +153,8 @@ O catálogo contém 39 entidades: cadastros, vínculos, movimentos e históricos
 | E33 | obra_diario | Histórico operacional | E |
 | E34 | obra_pendencias | Operacional com resolução | E; histórico de resolução S/D14 |
 | E35 | obra_compromissos | Agenda, condicionada | S/D15: só se compromissos forem eventos independentes |
-| E36 | documentos | Metadados/versões de arquivo | S/D16: hoje predominam nomes sem conteúdo |
-| E37 | documento_vinculos | Associativa com alvo tipado | S/D16 |
+| E36 | documentos | Metadados/versões de arquivo | D16 resolvida: bytes reais para novos uploads; nomes sem conteúdo somente no legado |
+| E37 | documento_vinculos | Associativa com alvo tipado | D16 resolvida; FKs explícitas por recurso pai |
 | E38 | auditoria_eventos | Histórico técnico | S: autoria/mudanças necessárias para rastreabilidade |
 | E39 | documento_imovel_vinculos | Associativa documento–imóvel por tópico | Integração aprovada das telas de imóveis |
 | E40 | usuario_permissoes | Associativa de autorização | Fase 4: concessões explícitas por usuário |
@@ -722,7 +722,7 @@ Relação: obra 1:N compromissos. UNIQUE(obra_id, codigo). Dia, mês e rótulo d
 
 ### E36 — documentos
 
-**Sugestão de modelagem D16.** Finalidade: metadados de arquivos e referências documentais sem conteúdo. Telas: comprovante de fornecedor e Diário; categorias patrimoniais permanecem extensão pendente. Campos comuns: P, A. Novas versões são novos registros.
+**D16 resolvida em 21/10/2026.** Finalidade: metadados e conteúdo persistido de arquivos vinculados a imóveis, unidades, locatários, contratos, cobranças/itens, recebimentos, negociações, despesas, pagamentos e Diário. Referências sem conteúdo permanecem somente para legado importado e nunca são apresentadas como upload disponível. Campos comuns: P, A. Novas versões são novos registros.
 
 | Campo | Tipo sugerido | Obrigatório | Único | Padrão | Observação/FK |
 | --- | --- | --- | --- | --- | --- |
@@ -736,11 +736,11 @@ Relação: obra 1:N compromissos. UNIQUE(obra_id, codigo). Dia, mês e rótulo d
 | retirado_em | TIMESTAMP UTC | Se retirado | Não | NULL | S: retirada lógica, não descarte automático do arquivo |
 | retirado_por | UUID | Se retirado | Não | NULL | FK → usuarios.id |
 
-Relações: documento N:N registros por E37; autorelação de versão 1:0..1 sucessora. Constraints de estado: disponível exige conteúdo/metadados; referenciado não pode fingir upload disponível; retirado exige autor/data. Nome não é único, e nome+tamanho não garante identidade global. Limite atual do utilitário órfão é 10 MB e extensões PDF/DOC/DOCX/XLS/XLSX/JPG/JPEG/PNG; aplicação dessas regras no produto é D16. Não gerar arquivos falsos para os nomes dos mocks.
+Relações: documento N:N registros por E37; autorelação de versão 1:0..1 sucessora. Constraints de estado: disponível exige conteúdo/metadados; referenciado não pode fingir upload disponível; retirado exige autor/data. Nome não é único, e nome+tamanho não garante identidade global. O limite aprovado é 10 MB; PDF/DOC/DOCX/XLS/XLSX/JPG/JPEG/PNG exigem validação de extensão, MIME e assinatura. Não gerar arquivos falsos para nomes legados.
 
 ### E37 — documento_vinculos
 
-Finalidade: relacionar documentos com alvos conhecidos, mantendo FKs reais. Campos comuns: P, A. **S/D16:** estrutura central para os dois fluxos ativos que hoje exibem nomes: despesas/contratações, pagamentos e diário.
+Finalidade: relacionar documentos com alvos conhecidos, mantendo FKs reais. Campos comuns: P, A. **D16 resolvida:** estrutura central para imóveis, unidades, locatários, contratos, cobranças/itens, recebimentos, negociações, despesas/contratações, pagamentos e diário.
 
 | Campo | Tipo sugerido | Obrigatório | Único | Padrão | Observação/FK |
 | --- | --- | --- | --- | --- | --- |
@@ -749,7 +749,7 @@ Finalidade: relacionar documentos com alvos conhecidos, mantendo FKs reais. Camp
 | pagamento_despesa_id | UUID | Condicional | Por documento | NULL | FK → pagamentos_despesa.id |
 | diario_id | UUID | Condicional | Por documento | NULL | FK → obra_diario.id |
 
-CHECK exatamente um alvo não nulo. UNIQUE(documento_id, cada alvo) nos respectivos valores não nulos. A mesma evidência pode constar no pagamento e no diário, sem duplicar conteúdo. Todos ON DELETE RESTRICT; retirar documento mantém referências históricas. Sem associação genérica textual sem FK. Imóveis, unidades, contratos, recibos de locação e acordos não têm upload ativo no Angular: novos alvos e categorias só entram após D16. Se a abrangência crescer muito, preferir tabelas de vínculo específicas em vez de dezenas de colunas opcionais.
+CHECK exatamente um alvo não nulo. UNIQUE(documento_id, cada alvo) nos respectivos valores não nulos. A mesma evidência pode constar no pagamento e no diário, sem duplicar conteúdo. Todos ON DELETE RESTRICT; retirar documento mantém referências históricas. Sem associação genérica textual sem FK. A abrangência aprovada adiciona FKs tipadas para unidade, locatário, contrato, cobrança, item de cobrança, recebimento e negociação; imóveis continuam na associativa especializada por tópico.
 
 ### E39 — documento_imovel_vinculos
 
@@ -901,7 +901,7 @@ Estados fixos usam códigos VARCHAR com CHECK, evitando um ENUM físico dependen
 | Risco informado | dentro_prazo, atencao, em_atraso | obras.risco_informado | E; concluída é estado, não risco independente |
 | Atividade | nao_iniciada, em_andamento, bloqueada, concluida | obra_atividades.estado | E |
 | Pendência | aberta/resolvida | Derivada de resolvida_em | S: não duplicar timestamp + booleano + estado |
-| Documento | referenciado, disponivel, retirado | documentos.estado | S/D16 |
+| Documento | referenciado, disponivel, retirado | documentos.estado | D16 resolvida; `referenciado` é exclusivo do legado sem conteúdo |
 | Movimento | original/estorno | Derivada de estorno_de_id | S/D09; efetivo líquido é consulta |
 | Compromisso | atrasado, hoje, proximo | Calculado | Regra de conclusão ainda não existe; D15 |
 
@@ -921,7 +921,7 @@ O frontend pode continuar mostrando “Recebida”, “Pago” e “Quitado” c
 | Participação | Criar e remover se sem cotas; não editar | Encerrar versão e criar nova para mudança; nunca reescrever uma versão referenciada | S/D13 |
 | Pagamento | Inserir, sem estorno | Original imutável → nova linha de estorno; não estornar estorno nem duplicar reversão | S/D09 |
 | Pendência | Remover ao resolver | Registrar resolução e ator; reabertura ainda pendente | S/D14 |
-| Documento | Nomes sem conteúdo | referenciado → disponivel após ingestão verificada; disponivel → retirado por ato auditado; versão nova não sobrescreve antiga | S/D16 |
+| Documento | Nomes sem conteúdo no legado; upload real nas telas ativas | referenciado → disponivel após ingestão verificada; disponivel → retirado por ato auditado; versão nova não sobrescreve antiga | D16 resolvida |
 
 Não há evidência de aprovação/reprovação. Esta proposta não cria estado aprovado/reprovado nem tabelas de aprovadores/alçadas. Caso sejam exigidos, D02/D09 devem definir quem aprova, quando, e se o evento antecede o efeito financeiro.
 
@@ -1113,8 +1113,8 @@ O desenho físico deve escolher bloqueios, isolamento, triggers ou procedimentos
 | Diário/auditoria | Append-only | Retificação por novo evento |
 | Pendências | Resolução por data/ator | Resolução não apaga a causa financeira |
 | Compromissos | Decisão D15 | Não presumir exclusão de cronograma a partir da agenda |
-| Documentos | Retirada lógica/versão nova | Binário e metadados têm retenção D16; nada de cascata física automática |
-| Documento_vinculos | Preservar vínculo usado por transação | Desvinculação de anexo provisório depende da política D16 |
+| Documentos | Retirada lógica/versão nova | Binário e metadados são preservados no histórico; nada de cascata física automática |
+| Documento_vinculos | Preservar vínculo usado por transação | Desvinculação retira logicamente o documento; não apaga a evidência histórica |
 
 Não há `SET NULL` automático nas FKs operacionais ou de autoria: apagar a origem faria perder o contexto; inativação é suficiente. Opcionalidade de uma FK significa “pode não ter sido informado”, não “apagar seu pai transforma automaticamente o vínculo em ausente”.
 
@@ -1202,7 +1202,7 @@ As recomendações abaixo tornam a proposta concreta. Não são requisitos aprov
 | D13 | Um sócio pode integrar várias obras? Participações mudam/reentram? Qual vigência rege aporte retroativo? Rateio pode ter centavos insuficientes? | Cadastro compartilhável, participações por versão, cotas imutáveis; usar quadro corrente ao emitir. Recomenda-se maiores restos para centavos; saída com saldo pendente exige política | Define identidade, intervalos, algoritmo, cancelamento de aporte e regras de fechamento do quadro societário |
 | D14 | Resolver alerta significa reconhecer, eliminar causa ou concluir uma tarefa? Pode reabrir pendência? | E34 guarda apenas itens que requerem tratamento/resolução; atraso calculado continua aparecendo enquanto existir dívida/prazo. Resolver item não paga dívida | Pode dispensar armazenar alguns mocks, ou exigir associação com a causa e histórico de reconhecimento/reativação |
 | D15 | Compromissos são eventos independentes ou projeções de atividades/pagamentos? Há horário e conclusão? | E35 é opção somente para agenda independente; caso contrário usar consulta e eliminar a entidade | Evita duplicar cronograma/agenda; define DATE vs data-hora e o significado de “atrasado” |
-| D16 | Quais telas poderão anexar, versionar, retirar e compartilhar arquivos? Qual retenção e armazenamento? As seis categorias do utilitário órfão entram no produto? | Documento central + três alvos de FK tipados encontrados no fluxo de nomes; novos módulos documentais são extensões explícitas. Sem conteúdo, manter referência indisponível | Define targets, categorias, limite de tamanho, metadados, acesso e retirada física; não prometer os arquivos dos mocks |
+| D16 — resolvida em 21/10/2026 | Todas as telas com seletor de arquivo terão persistência real nesta entrega | Documento central; imóveis por vínculo especializado e os demais alvos por FKs tipadas; seis categorias patrimoniais aprovadas; referência sem conteúdo somente para legado | Limite de 10 MB; validação de extensão/MIME/assinatura; acesso herdado do recurso pai; retirada lógica e preservação histórica |
 | D17 | Relatório histórico precisa reproduzir nome/endereço/titular da emissão? Imóvel pode trocar de carteira? Contrato pode trocar parte/unidades? | FKs resolvem identidade. Proposta base mantém apresentação cadastral corrente, como hoje; congela partes/vínculos de contrato emitido. Se exigir aparência histórica, acrescentar snapshot documental na emissão ou versões cadastrais | Afeta titularidade temporal e colunas históricas; auditoria sozinha não equivale a um relatório histórico pronto |
 | D18 | Documentos/nome de unidade devem ser únicos em qual escopo? Quais máscaras/tipos são aceitos? Quais opções inativas devem entrar? | Não unicidade de nomes de pessoas; e-mail de contato compartilhável; propor documento único no próprio cadastro de locatários/imobiliárias e nome de unidade por imóvel, sujeitos à validação | Define constraints de unicidade, normalização e dados a reconciliar; não impor unicidade de documento entre papéis diferentes sem cadastro único de pessoas |
 | D19 | Qual fuso/data de negócio, retroatividade e limites de pagamento? O que fazer com datas fixas e sem fuso dos mocks? | Datas DATE para competência/vencimento; instantes UTC para autoria. Não usar agosto de 2026 como default. Valores sem proveniência não viram eventos reais | Afeta conversões, comparação temporal e carga. Datas fictícias não podem gerar histórico verdadeiro por inferência |
@@ -1259,16 +1259,16 @@ Os grupos abaixo não entram automaticamente no dicionário. Mostram rastreabili
 | Unit | code, block, floor, totalArea, municipalRegistration | Código locativo diferente de UNI, bloco/piso/área total: D11/D18; não duplicar nome e código sem regra |
 | Tenant | preferredChannel, billingAddress, municipalRegistration | Extensões cadastrais dependem de D18 |
 | RealEstateAgency | notes | Observação modelada mas ausente no modal; inclusão não obrigatória |
-| Contract | occupancyDate, purpose, paymentReference, adjustmentPeriod, lateFee, monthlyInterest, deliveryChannel, guaranteeType, guaranteeDetails, signatureDate, firstChargeRule, documentName | D03/D05/D16; não criar garantia, assinatura ou penalidade financeira sem regra |
+| Contract | occupancyDate, purpose, paymentReference, adjustmentPeriod, lateFee, monthlyInterest, deliveryChannel, guaranteeType, guaranteeDetails, signatureDate, firstChargeRule, documentName | D03/D05; não criar garantia, assinatura ou penalidade financeira sem regra. `documentName` vira documento `contrato_assinado`, não coluna textual |
 | ContractChargeRule | responsibility, calculation, dueRule, recurrence, proofRequired | Regras futuras de encargo D05, não tabela genérica de regras em JSON |
 | Charge | inclusionType | Cobrança complementar/normal D06 |
-| ChargeItem/ChargeDraftItem | supportDocumentName, reference atualmente vazio | Referência textual é opcional; evidência documental por item depende de D16 |
-| Receipt | creditDate espelhada, discount/interest zero, thirdPartyPayer/proofName/note vazios | D09/D12/D16; não inventar descontos/pagadores na carga |
-| ChargeNegotiation | otherReason, downPaymentDueDate, contactName, contactChannel, surchargeBreakdown, agreementDocumentName, notes vazio | D07/D16; vencimento da entrada explicitamente proposto em parcela 0; outros campos aguardam uso/regra |
-| Expense | allocationType/allocationId, competence, issueDate, documentType/documentNumber, plannedDate, entryType, recurrence, attachmentName | D08/D12/D16; uma alocação patrimonial genérica sem FK não é importada para o modelo |
+| ChargeItem/ChargeDraftItem | supportDocumentName, reference atualmente vazio | Referência textual é opcional; `supportDocumentName` vira documento `documento_suporte` vinculado ao item |
+| Receipt | creditDate espelhada, discount/interest zero, thirdPartyPayer/proofName/note vazios | D09/D12; não inventar descontos/pagadores na carga. `proofName` vira documento `comprovante` vinculado ao recebimento |
+| ChargeNegotiation | otherReason, downPaymentDueDate, contactName, contactChannel, surchargeBreakdown, agreementDocumentName, notes vazio | D07; vencimento da entrada proposto em parcela 0. `agreementDocumentName` vira documento `acordo` da versão; outros campos aguardam regra |
+| Expense | allocationType/allocationId, competence, issueDate, documentType/documentNumber, plannedDate, entryType, recurrence, attachmentName | D08/D12; uma alocação patrimonial genérica sem FK não é importada. `attachmentName` vira documento `anexo` vinculado à despesa |
 | WorkRecord | team/attachments no registro principal | Equipe pertence a E24 e documentos a E36/E37 conforme alcance aprovado; não guardar listas no registro principal |
 | LocalDocument | File, objectUrl, extension, typeLabel | File/objectUrl são estado do navegador; extensão/rótulo derivam de nome/MIME; E36 guarda chave durável e metadados verificados |
-| REGISTRY_DOCUMENT_TOPICS | Seis categorias de contratos, documentação, fotos, vistoria, manutenção e locação | Utilitário não utilizado no Angular; D16 determina alcance antes de ampliar E37 |
+| REGISTRY_DOCUMENT_TOPICS | Seis categorias de contratos, documentação, fotos, vistoria, manutenção e locação | Categorias aprovadas para o vínculo especializado de imóveis; não copiar como texto livre para E37 |
 | Constantes de selects | Tipos de imóvel/unidade e formas de pagamento adicionais; lista maior de equipe | Somente opções usadas entram no domínio inicial; diferença é inventariada e validada em D11/D18 |
 
 ### 11.3 Plano de conciliação da migração futura
@@ -1358,8 +1358,9 @@ OBRAS 1 ── N ATIVIDADES
       ├── N PENDÊNCIAS
       └── N COMPROMISSOS [apenas se D15 confirmar agenda independente]
 
-DOCUMENTOS 1 ── N DOCUMENTO_VINCULOS ──> DESPESA OU PAGAMENTO OU DIÁRIO
-DOCUMENTO ── 0..1 versão seguinte ──> DOCUMENTO [D16]
+DOCUMENTOS 1 ── N DOCUMENTO_VINCULOS ──> UNIDADE, LOCATÁRIO, CONTRATO, COBRANÇA/ITEM, RECEBIMENTO, NEGOCIAÇÃO, DESPESA/PAGAMENTO OU DIÁRIO
+DOCUMENTOS 1 ── N DOCUMENTO_IMOVEL_VINCULOS ──> IMÓVEL POR TÓPICO
+DOCUMENTO ── 0..1 versão seguinte ──> DOCUMENTO [D16 resolvida]
 MOVIMENTO ── 0..1 estorno ──> MOVIMENTO da mesma entidade [D09]
 ```
 
@@ -1378,7 +1379,7 @@ Esta ordem respeita FKs; não representa autorização para executar migrations.
 | --- | --- | --- |
 | 0 | Nenhuma tabela de domínio | Validar D01/D02 e decisões financeiras/relacionais que alteram o esquema |
 | 1 | E01 usuarios; E40 usuario_permissoes após o bootstrap Master | Autorreferências de autoria e concessões auditadas; bootstrap identificado |
-| 2 | E38 auditoria_eventos; E36 documentos | Dependem de usuários; versões documentais têm FK própria; D16 para arquivos |
+| 2 | E38 auditoria_eventos; E36 documentos | Dependem de usuários; versões documentais têm FK própria; política de arquivos definida em D16 |
 | 3 | E02 carteiras; E05 imobiliarias; E07 fornecedores; E08 profissionais; E09 categorias_despesa; E10 contas_financeiras; E27 socios | Cadastros independentes entre si após usuários; validar D08/D11/D12/D13 |
 | 4 | E03 imoveis; E06 locatarios | Carteiras e imobiliárias |
 | 5 | E04 unidades | Imóveis |
