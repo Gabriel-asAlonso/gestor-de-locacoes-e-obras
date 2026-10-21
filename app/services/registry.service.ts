@@ -321,13 +321,20 @@ function contractPayload(data: FormData, properties: PropertyRecord[], units: Un
   if (!tenant) throw new Error('Selecione um locatário válido.');
   const unidadeIds = data.getAll('contractUnits').map(String).map((code) => units.find((unit) => unit.id === code)?.databaseId).filter((id): id is string => Boolean(id));
   const rules = JSON.parse(String(data.get('contractRulesJson') ?? '[]')) as ContractChargeRuleShape[];
+  return {
+    imovelId: property.databaseId, locatarioId: tenant.databaseId, unidadeIds, ...contractTermsPayload(data),
+    encargos: rules.map((rule) => ({ nome: rule.name, natureza: (rule.name === 'Aluguel' ? 'aluguel' : 'encargo') as 'aluguel' | 'encargo', valorBase: rule.name === 'Aluguel' ? null : (rule.amount > 0 ? Number(rule.amount).toFixed(2) : null) })),
+  };
+}
+
+/** Contract terms shared by the creation wizard and the edit modal (same field names). */
+function contractTermsPayload(data: FormData) {
   const paymentLabel = String(data.get('contractPaymentMethod') ?? '').trim();
   const adjustmentIndex = String(data.get('contractAdjustmentIndex') ?? '').trim();
   const monthName = String(data.get('contractAdjustmentMonth') ?? '');
   const monthIndex = MONTH_NAMES.indexOf(monthName);
-  const decimalOrNull = (value: FormDataEntryValue | null) => { const raw = String(value ?? '').trim(); return raw && Number(raw) > 0 ? Number(raw).toFixed(2) : null; };
+  const decimalOrNull = (value: FormDataEntryValue | null) => { const raw = String(value ?? '').trim(); return raw && Number(raw) >= 0 ? Number(raw).toFixed(2) : null; };
   return {
-    imovelId: property.databaseId, locatarioId: tenant.databaseId, unidadeIds,
     inicio: String(data.get('contractStart') ?? ''), terminoPrevisto: String(data.get('contractEnd') ?? ''),
     aluguelMensal: (Number(data.get('contractRent')) || 0).toFixed(2), diaVencimento: Number(data.get('contractDueDay')) || 10,
     indiceReajuste: adjustmentIndex || null, mesReajuste: adjustmentIndex === 'Sem reajuste' ? null : monthIndex >= 0 ? monthIndex + 1 : null,
@@ -339,7 +346,6 @@ function contractPayload(data: FormData, properties: PropertyRecord[], units: Un
     canalEnvio: optional(data.get('contractDeliveryChannel')), garantiaTipo: optional(data.get('contractGuaranteeType')),
     garantiaDetalhe: optional(data.get('contractGuaranteeDetails')), regraPrimeiraCobranca: optional(data.get('contractFirstChargeRule')),
     nomeDocumento: optional(data.get('contractDocumentName')),
-    encargos: rules.map((rule) => ({ nome: rule.name, natureza: (rule.name === 'Aluguel' ? 'aluguel' : 'encargo') as 'aluguel' | 'encargo', valorBase: rule.name === 'Aluguel' ? null : (rule.amount > 0 ? Number(rule.amount).toFixed(2) : null) })),
   };
 }
 
@@ -482,6 +488,14 @@ const WORK_PRIORITY_CODE: Record<string, string> = { Baixa: 'baixa', 'Média': '
 const WORK_INTERVENTION: Record<string, WorkInterventionType> = { obra: 'Obra', reforma: 'Reforma', reparo: 'Reparo', manutencao: 'Manutenção', emergencia: 'Emergência' };
 const WORK_INTERVENTION_CODE: Record<string, string> = { Obra: 'obra', Reforma: 'reforma', Reparo: 'reparo', 'Manutenção': 'manutencao', 'Emergência': 'emergencia' };
 const WORK_RISK: Record<string, WorkRisk> = { dentro_prazo: 'Dentro do prazo', atencao: 'Atenção', em_atraso: 'Em atraso' };
+const WORK_MEMBER_ROLE: Record<string, string> = {
+  'Rafael Almeida': 'Engenheiro responsável',
+  'Carlos Mendes': 'Supervisor de campo',
+  'Marina Costa': 'Arquiteta',
+  'Patrícia Nunes': 'Coordenadora de obras',
+  'Lucas Rocha': 'Técnico de manutenção',
+  'Ana Beatriz Lima': 'Assistente operacional',
+};
 
 export const mapWork = (row: WorkDto): WorkRecord => ({
   databaseId: row.id, id: row.codigo, title: row.titulo, property: row.imovelNome, unit: row.unidadeNome ?? undefined,
@@ -556,13 +570,18 @@ export const mapAllocation = (row: AllocationDto): WorkTeamAllocation => ({
   databaseId: row.id, id: row.codigo, name: row.profissionalNome, role: row.funcao, startDateIso: row.inicio, endDateIso: row.termino,
   workMode: MODALIDADE[row.modalidade] ?? 'Horas', quantity: Number(row.quantidade), unitRate: Number(row.valorUnitario), activityIds: [],
 });
-export const mapWorkContract = (row: WorkContractDto): WorkSupplier => ({
-  databaseId: row.id, id: row.codigo, name: row.fornecedorNome, supplyType: FORNECIMENTO[row.tipoFornecimento] ?? 'Serviço', description: row.descricao,
-  contractedAmount: Number(row.valorContratado), paidAmount: Number(row.pago), status: row.statusDerivado as WorkSupplierStatus,
-  contractDateIso: row.dataContratacao, dueDateIso: row.vencimento, lastPaymentDateIso: row.dataUltimoPagamento ?? undefined,
-  notes: row.observacoes ?? undefined, documents: [],
-  payments: row.pagamentos.filter((payment) => !payment.estornoDeId).map((payment) => ({ id: payment.id, amount: Number(payment.valor), dateIso: payment.dataPagamento, note: payment.observacoes ?? undefined })),
-});
+export const mapWorkContract = (row: WorkContractDto): WorkSupplier => {
+  const reversedPaymentIds = new Set(row.pagamentos.filter((payment) => payment.estornoDeId).map((payment) => payment.estornoDeId));
+  const effectivePayments = row.pagamentos.filter((payment) => !payment.estornoDeId && !reversedPaymentIds.has(payment.id));
+  return {
+    databaseId: row.id, id: row.codigo, name: row.fornecedorNome, supplyType: FORNECIMENTO[row.tipoFornecimento] ?? 'Serviço', description: row.descricao,
+    contractedAmount: Number(row.valorContratado), paidAmount: Number(row.pago), status: row.statusDerivado as WorkSupplierStatus,
+    contractDateIso: row.dataContratacao, dueDateIso: row.vencimento,
+    lastPaymentDateIso: row.dataUltimoPagamento ?? effectivePayments.at(-1)?.dataPagamento,
+    notes: row.observacoes ?? undefined, documents: [],
+    payments: effectivePayments.map((payment) => ({ id: payment.id, amount: Number(payment.valor), dateIso: payment.dataPagamento, note: payment.observacoes ?? undefined })),
+  };
+};
 
 // Grupo 10: consultas financeiras e diário usam as linhas imutáveis já gravadas;
 // não existe tabela duplicada de "lançamentos financeiros".
@@ -692,6 +711,10 @@ export const registryService = {
     const row = await apiClient.request<ContractDto>('/contratos', { method: 'POST', body: JSON.stringify(contractPayload(data, properties, units, tenants)) });
     return mapContract(row);
   },
+  async updateContract(databaseId: string, data: FormData) {
+    const row = await apiClient.request<ContractDto>(`/contratos/${databaseId}`, { method: 'PATCH', body: JSON.stringify(contractTermsPayload(data)) });
+    return mapContract(row);
+  },
   async listCharges(search = ''): Promise<ChargeBundle[]> {
     const result = await apiClient.request<Collection<ChargeDto>>(`/cobrancas${search ? `?search=${encodeURIComponent(search)}` : ''}`);
     return result.data.map(chargeBundle);
@@ -791,9 +814,34 @@ export const registryService = {
     const existingProf = professionals.find((professional) => professional.name.trim().toLowerCase() === work.manager.trim().toLowerCase());
     const responsavelProfissionalId = existingProf?.databaseId ?? (await apiClient.request<ProfessionalDto>('/profissionais', { method: 'POST', body: JSON.stringify({ nome: work.manager.trim() }) })).id;
     const core = workCore(work, properties, units, responsavelProfissionalId);
-    if (work.databaseId) return mapWork(await apiClient.request<WorkDto>(`/obras/${work.databaseId}`, { method: 'PATCH', body: JSON.stringify(core) }));
-    const estado = work.status === 'Em andamento' ? 'em_andamento' : 'planejada';
-    return mapWork(await apiClient.request<WorkDto>('/obras', { method: 'POST', body: JSON.stringify({ ...core, estado }) }));
+    const saved = work.databaseId
+      ? mapWork(await apiClient.request<WorkDto>(`/obras/${work.databaseId}`, { method: 'PATCH', body: JSON.stringify(core) }))
+      : mapWork(await apiClient.request<WorkDto>('/obras', { method: 'POST', body: JSON.stringify({ ...core, estado: work.status === 'Em andamento' ? 'em_andamento' : 'planejada' }) }));
+
+    // A seleção de "Equipe adicional" do cadastro precisa acompanhar a obra no banco.
+    // Quantidade 1 e valor zero representam apenas a alocação inicial; custos continuam
+    // sendo informados na aba Equipe, que é a fonte financeira oficial.
+    if (work.team !== undefined) {
+      const desiredNames = new Set(work.team.map((name) => name.trim()).filter(Boolean));
+      let current = await this.listTeam(saved.databaseId!);
+      for (const allocation of current.filter((item) => !desiredNames.has(item.name))) {
+        current = await this.removeAllocation(saved.databaseId!, allocation.databaseId!);
+      }
+      const currentNames = new Set(current.map((item) => item.name));
+      for (const name of desiredNames) {
+        if (currentNames.has(name)) continue;
+        current = await this.createAllocation(saved.databaseId!, {
+          name,
+          role: WORK_MEMBER_ROLE[name] ?? 'Equipe adicional',
+          startDateIso: work.startDateIso,
+          endDateIso: work.endDateIso,
+          workMode: 'Horas',
+          quantity: 1,
+          unitRate: 0,
+        }, professionals);
+      }
+    }
+    return saved;
   },
   async updateWorkProgress(work: WorkRecord, progress: number, proximaAtividade: string): Promise<WorkRecord> {
     return mapWork(await apiClient.request<WorkDto>(`/obras/${work.databaseId}/progresso`, { method: 'POST', body: JSON.stringify({ progressoPercentual: progress.toFixed(2), proximaAtividadeDescricao: proximaAtividade || null }) }));

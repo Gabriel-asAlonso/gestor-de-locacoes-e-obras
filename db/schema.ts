@@ -221,7 +221,14 @@ export const recebimento_alocacoes = sqliteTable('recebimento_alocacoes', {
   uniqueIndex('alocacoes_recebimento_item_uq').on(t.recebimento_id,t.cobranca_item_id),uniqueIndex('alocacoes_recebimento_parcela_uq').on(t.recebimento_id,t.negociacao_parcela_id),
   index('alocacoes_por_item_idx').on(t.cobranca_item_id,t.recebimento_id).where(sql`${t.cobranca_item_id} IS NOT NULL`),index('alocacoes_por_parcela_idx').on(t.negociacao_parcela_id,t.recebimento_id).where(sql`${t.negociacao_parcela_id} IS NOT NULL`)]);
 
-export const tables = { usuarios, usuario_permissoes, auditoria_eventos, documentos, carteiras, imobiliarias, fornecedores, profissionais, socios, categorias_despesa, contas_financeiras, imoveis, locatarios, unidades, contratos, obras, contrato_unidades, contrato_encargos, obra_atividades, obra_alocacoes_equipe, obra_socios, cobrancas, despesas, obra_equipe_atividades, aportes, obra_ajustes_caixa, obra_diario, obra_pendencias, cobranca_itens, negociacoes, recebimentos, pagamentos_despesa, obra_contratacoes, aporte_cotas, negociacao_parcelas, aporte_pagamentos, documento_vinculos, documento_imovel_vinculos, recebimento_alocacoes };
+// Points left open by a data migration (files without a place in the system, divergences, missing data).
+export const migracao_pendencias = sqliteTable('migracao_pendencias', {
+  id:id(),...editable(),codigo:code().unique(),lote:str('lote',40).notNull(),categoria:domain('categoria',domains.migracaoCategoria).notNull(),severidade:domain('severidade',domains.severidade).notNull().default('atencao'),
+  titulo:str('titulo').notNull(),descricao:text('descricao').notNull(),arquivo:str('arquivo',255),referencia:str('referencia',200),entidade:str('entidade',64),registro_codigo:str('registro_codigo',32),acao_sugerida:text('acao_sugerida'),
+  resolvida_em:instant('resolvida_em'),resolvida_por:fk('resolvida_por',()=>usuarios.id),resolucao:text('resolucao'),
+},t=>[...checks(t),index('migracao_pendencias_lote_idx').on(t.lote,t.categoria,t.id),index('migracao_pendencias_resolvida_por_idx').on(t.resolvida_por),check('migracao_pendencias_resolucao',sql`(${t.resolvida_em} IS NULL)=(${t.resolvida_por} IS NULL)`)]);
+
+export const tables = { usuarios, usuario_permissoes, auditoria_eventos, documentos, carteiras, imobiliarias, fornecedores, profissionais, socios, categorias_despesa, contas_financeiras, imoveis, locatarios, unidades, contratos, obras, contrato_unidades, contrato_encargos, obra_atividades, obra_alocacoes_equipe, obra_socios, cobrancas, despesas, obra_equipe_atividades, aportes, obra_ajustes_caixa, obra_diario, obra_pendencias, cobranca_itens, negociacoes, recebimentos, pagamentos_despesa, obra_contratacoes, aporte_cotas, negociacao_parcelas, aporte_pagamentos, documento_vinculos, documento_imovel_vinculos, recebimento_alocacoes, migracao_pendencias };
 export type EntityName = keyof typeof tables;
 export type EntityModels = { [K in EntityName]: typeof tables[K]['$inferSelect'] };
 export type EntityInserts = { [K in EntityName]: typeof tables[K]['$inferInsert'] };

@@ -17,7 +17,8 @@ import {
 import type { WorkSupplier, WorkSupplierStatus } from "./work-detail-mocks";
 import { FileField } from "./file-field";
 
-const DEMO_DATE_ISO = "2026-08-24";
+const now = new Date();
+const TODAY_ISO = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
 function formatDate(value?: string) {
@@ -30,7 +31,7 @@ function formatDate(value?: string) {
 
 function statusFor(paidAmount: number, contractedAmount: number, dueDateIso: string): WorkSupplierStatus {
   if (paidAmount >= contractedAmount) return "Quitado";
-  if (dueDateIso < DEMO_DATE_ISO) return "Vencido";
+  if (dueDateIso < TODAY_ISO) return "Vencido";
   return paidAmount > 0 ? "Parcialmente pago" : "Pendente";
 }
 
@@ -79,6 +80,11 @@ export function WorkSuppliersPanel({ suppliers, onChange, onNotify, onEvent, onC
         const next = await onCreateContract(data);
         onChange(next);
         onNotify("Fornecedor vinculado à obra.", next[0]?.id ?? "");
+        onEvent({
+          title: "Fornecedor adicionado",
+          description: `${String(data.get("name") ?? "").trim()} · ${String(data.get("description") ?? "").trim()} · ${brl.format(Number(data.get("contractedAmount") ?? 0))}`,
+          files: [],
+        });
         setCreating(false);
       } catch (error) { onNotify(error instanceof Error ? error.message : "Não foi possível vincular o fornecedor.", "erro"); }
       return;
@@ -112,6 +118,11 @@ export function WorkSuppliersPanel({ suppliers, onChange, onNotify, onEvent, onC
         const next = await onRegisterPayment(supplier, data);
         onChange(next);
         onNotify("Pagamento do fornecedor registrado.", supplier.id);
+        onEvent({
+          title: "Pagamento de fornecedor registrado",
+          description: `${supplier.name} · ${brl.format(Number(data.get("amount") ?? 0))}`,
+          files: [],
+        });
         setPaymentTarget(null);
         setSelected(next.find((item) => item.databaseId === supplier.databaseId) ?? null);
       } catch (error) { onNotify(error instanceof Error ? error.message : "Não foi possível registrar o pagamento.", "erro"); }
@@ -212,7 +223,7 @@ function SupplierForm({ onClose, onSave }: { onClose: () => void; onSave: (data:
         <label>Tipo de fornecimento<select name="supplyType"><option>Serviço</option><option>Produto</option><option>Material</option></select></label>
         <label>Valor contratado<input name="contractedAmount" type="number" min="0.01" step="0.01" required /></label>
         <label className="full-field">Serviço, produto ou material<textarea name="description" rows={3} placeholder="Descreva objetivamente o que foi contratado" required /></label>
-        <label>Data da contratação<input name="contractDateIso" type="date" defaultValue={DEMO_DATE_ISO} required /></label>
+        <label>Data da contratação<input name="contractDateIso" type="date" defaultValue={TODAY_ISO} required /></label>
         <label>Vencimento<input name="dueDateIso" type="date" required /></label>
         <label className="full-field">Observações<textarea name="notes" rows={3} placeholder="Condições, responsáveis ou orientações relevantes" /></label>
         <FileField className="full-field" name="documents" multiple label="Documentos ou comprovantes" optional hint="Somente os nomes dos arquivos são mantidos nesta demonstração." accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx" value={documents} onChange={setDocuments} />
@@ -232,7 +243,7 @@ function SupplierPaymentForm({ supplier, onClose, onSave }: { supplier: WorkSupp
       <div className="work-detail-modal-body"><div className="form-grid">
         <p className="work-detail-modal-context full-field"><strong>{supplier.name}</strong>Saldo pendente: {brl.format(pending)}</p>
         <label>Valor pago<input name="amount" type="number" min="0.01" max={pending} step="0.01" required autoFocus /></label>
-        <label>Data do pagamento<input name="dateIso" type="date" defaultValue={DEMO_DATE_ISO} required /></label>
+        <label>Data do pagamento<input name="dateIso" type="date" defaultValue={TODAY_ISO} required /></label>
         <label className="full-field">Observação<textarea name="note" rows={3} placeholder="Parcela, medição ou referência do pagamento" /></label>
         <FileField className="full-field" name="document" label="Comprovante" optional hint="Somente o nome do arquivo é mantido nesta demonstração." accept=".pdf,.jpg,.jpeg,.png" value={document} onChange={setDocument} />
       </div></div>

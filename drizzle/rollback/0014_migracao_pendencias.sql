@@ -1,0 +1,15 @@
+DROP TRIGGER IF EXISTS "migracao_pendencias_audit_delete";
+DROP TRIGGER IF EXISTS "migracao_pendencias_context_delete";
+DROP TRIGGER IF EXISTS "migracao_pendencias_audit_update";
+DROP TRIGGER IF EXISTS "migracao_pendencias_resolvida_por_active";
+DROP TRIGGER IF EXISTS "migracao_pendencias_updated_at";
+DROP TRIGGER IF EXISTS "migracao_pendencias_author_update";
+DROP TRIGGER IF EXISTS "migracao_pendencias_identity";
+DROP TRIGGER IF EXISTS "migracao_pendencias_context_update";
+DROP TRIGGER IF EXISTS "migracao_pendencias_audit_insert";
+DROP TRIGGER IF EXISTS "migracao_pendencias_author_insert";
+DROP TRIGGER IF EXISTS "migracao_pendencias_context_insert";
+DROP INDEX IF EXISTS "migracao_pendencias_resolvida_por_idx";
+DROP INDEX IF EXISTS "migracao_pendencias_lote_idx";
+DROP INDEX IF EXISTS "migracao_pendencias_codigo_unique";
+DROP TABLE IF EXISTS "migracao_pendencias";

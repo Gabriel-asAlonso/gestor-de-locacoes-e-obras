@@ -21,6 +21,7 @@
     "db:rollback": "node --env-file-if-exists=.env scripts/db.mjs rollback --empty-only",
     "db:typecheck": "tsc -p tsconfig.db.json",
     "db:create-admin": "node --env-file-if-exists=.env scripts/create-admin.mjs",
+    "db:import": "node --env-file-if-exists=.env scripts/import-migracao.mjs",
     "api:dev": "node --env-file-if-exists=.env --watch server/index.ts",
     "api:start": "node --env-file-if-exists=.env server/index.ts",
     "api:typecheck": "tsc -p tsconfig.server.json",

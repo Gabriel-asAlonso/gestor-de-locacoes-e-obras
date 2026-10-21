@@ -11,7 +11,8 @@ export async function appendWorkJournal(db: WriteDb, audit: Audit, obraId: strin
   const [row] = await db.insert(obra_diario).values({
     obra_id: obraId, codigo: nextCode('DIA', codes.map((item) => item.codigo)), tipo: input.tipo ?? 'atualizacao',
     titulo: input.titulo, descricao: input.descricao, ocorrido_em: new Date().toISOString(),
-    autor_usuario_id: audit.created_by, progresso_registrado: input.progresso ?? null,
+    // System processes (imports) have no user; the journal still needs a named author.
+    autor_usuario_id: audit.created_by, autor_legado_nome: audit.created_by ? null : 'Processo do sistema', progresso_registrado: input.progresso ?? null,
     created_by: audit.created_by,
   }).returning({ id: obra_diario.id });
   return row!.id;

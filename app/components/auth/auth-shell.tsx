@@ -22,7 +22,6 @@ export function AuthShell({
           <div className="brand-mark brand-mark-light" aria-hidden="true"><span>L</span><i /><span>R</span></div>
           <div><strong>Locações &amp; Recebíveis</strong><span>Gestão patrimonial</span></div>
         </div>
-        <span className="login-module-badge">Módulo 1</span>
       </div>
 
       <div className="login-copy">

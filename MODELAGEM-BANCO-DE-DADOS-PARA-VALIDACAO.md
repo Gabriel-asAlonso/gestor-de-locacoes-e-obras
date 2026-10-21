@@ -782,6 +782,29 @@ UNIQUE(documento_id, imovel_id). Índice `(imovel_id, topico, documento_id)` ate
 
 CHECK exatamente uma identificação de registro simples/composta. Exigir ator ou contexto, nunca omissão silenciosa. Uso de alvo histórico sem FK é intencional aqui: o log deve sobreviver a uma exclusão física autorizada; não deve ser usado como vínculo operacional. Não registrar senha, hash de senha, token ou arquivo binário nos snapshots. Registros são append-only; permissões do banco devem vedar edição/exclusão pelo usuário normal. Diário operacional pode apontar a um evento por FK, mas não substitui este histórico transversal.
 
+### E40 — migracao_pendencias
+
+Finalidade: pontos deixados em aberto por uma importação de dados do cliente (arquivo sem local no sistema, divergência entre contrato e planilha, dado ausente ou inválido). Tela: Administração → Migrações. Campos comuns: P, A, U. Registros são gravados pelo script de importação (contexto de sistema) e resolvidos por usuários.
+
+| Campo | Tipo sugerido | Obrigatório | Único | Padrão | Observação/FK |
+| --- | --- | --- | --- | --- | --- |
+| codigo | VARCHAR(32) | Sim | Sim | — | Código estável vindo do lote (ex.: MIG-001); garante importação idempotente |
+| lote | VARCHAR(40) | Sim | Não | — | Identificação do lote de migração |
+| categoria | VARCHAR(20) | Sim | Não | — | sem_local/divergencia/dado_ausente/documento/qualidade_planilha |
+| severidade | VARCHAR(15) | Sim | Não | atencao | informativa/atencao/critica |
+| titulo | VARCHAR(200) | Sim | Não | — | — |
+| descricao | TEXT | Sim | Não | — | — |
+| arquivo | VARCHAR(255) | Não | Não | NULL | Nome do arquivo de origem |
+| referencia | VARCHAR(200) | Não | Não | NULL | Página, aba ou célula de origem |
+| entidade | VARCHAR(64) | Não | Não | NULL | Entidade afetada (contratos, imoveis...) |
+| registro_codigo | VARCHAR(32) | Não | Não | NULL | Código do cadastro criado (ex.: CTR-0003); referência textual, não FK |
+| acao_sugerida | TEXT | Não | Não | NULL | — |
+| resolvida_em | TIMESTAMP UTC | Não | Não | NULL | NULL = aberta |
+| resolvida_por | UUID | Se resolvida | Não | NULL | FK → usuarios.id |
+| resolucao | TEXT | Não | Não | NULL | Nota de quem resolveu |
+
+Campos de resolução ambos nulos ou ambos preenchidos. Reabrir limpa a resolução; o histórico fica na auditoria.
+
 ## 5. Relacionamentos, associativas e estados
 
 ### 5.1 Relações operacionais consolidadas
