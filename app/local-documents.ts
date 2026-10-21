@@ -48,6 +48,8 @@ export const REGISTRY_DOCUMENT_TOPICS = [
 
 export type RegistryDocumentTopicId = (typeof REGISTRY_DOCUMENT_TOPICS)[number]["id"];
 export type CategorizedDocuments = Record<RegistryDocumentTopicId, LocalDocument[]>;
+export type PropertyDocumentUpload = { topic: RegistryDocumentTopicId; document: LocalDocument; file: File };
+export type PropertyDocumentSyncPlan = { uploads: PropertyDocumentUpload[]; removals: LocalDocument[] };
 
 export function createEmptyCategorizedDocuments(): CategorizedDocuments {
   return Object.fromEntries(REGISTRY_DOCUMENT_TOPICS.map((topic) => [topic.id, []])) as unknown as CategorizedDocuments;
@@ -59,6 +61,15 @@ export function flattenCategorizedDocuments(documents: CategorizedDocuments) {
 
 export function countCategorizedDocuments(documents: CategorizedDocuments) {
   return flattenCategorizedDocuments(documents).length;
+}
+
+/** Computes the API operations without mistaking an existing server document for a new upload. */
+export function planPropertyDocumentSync(current: CategorizedDocuments, next: CategorizedDocuments): PropertyDocumentSyncPlan {
+  const retainedIds = new Set(flattenCategorizedDocuments(next).map((document) => document.id));
+  const uploads = REGISTRY_DOCUMENT_TOPICS.flatMap(({ id: topic }) =>
+    (next[topic] ?? []).flatMap((document) => document.file ? [{ topic, document, file: document.file }] : []));
+  const removals = flattenCategorizedDocuments(current).filter((document) => !retainedIds.has(document.id));
+  return { uploads, removals };
 }
 
 export function fileExtension(name: string) {

@@ -1,6 +1,7 @@
-import { createEmptyCategorizedDocuments, documentTypeLabel, fileExtension, type CategorizedDocuments, type LocalDocument, type RegistryDocumentTopicId } from '../local-documents';
+import { createEmptyCategorizedDocuments, documentTypeLabel, fileExtension, planPropertyDocumentSync, revokeDocumentUrls, type CategorizedDocuments, type LocalDocument, type RegistryDocumentTopicId } from '../local-documents';
 import type { WorkAttention, WorkCommitment, WorkInterventionType, WorkPriority, WorkRecord, WorkRisk, WorkStatus } from '../works-mocks';
 import type { WorkActivity, WorkActivityStatus, WorkContribution, WorkFinancialEntry, WorkJournalEntry, WorkPartner, WorkPendingItem, WorkSupplier, WorkSupplierStatus, WorkTeamAllocation } from '../work-detail-mocks';
+import { ApiError } from './api-client';
 import { apiClient } from './auth.service';
 
 type Collection<T> = { data: T[] };
@@ -672,19 +673,51 @@ export const registryService = {
   async listPropertyDocuments(propertyId: string): Promise<CategorizedDocuments> {
     const result = await apiClient.request<Collection<DocumentDto>>(`/imoveis/${propertyId}/documentos`);
     const categorized = createEmptyCategorizedDocuments();
-    await Promise.all(result.data.map(async (row) => {
-      const blob = await apiClient.requestBlob(`/documentos/${row.id}/conteudo`);
-      const extension = fileExtension(row.nome);
-      const document: LocalDocument = { id: row.id, name: row.nome, extension, typeLabel: documentTypeLabel(extension), size: row.tamanho, objectUrl: URL.createObjectURL(blob) };
-      categorized[row.topico].push(document);
-    }));
-    return categorized;
+    const loaded: LocalDocument[] = [];
+    try {
+      for (const row of result.data) {
+        if (!(row.topico in categorized)) throw new Error(`Tópico documental desconhecido: ${row.topico}.`);
+        const blob = await apiClient.requestBlob(`/documentos/${row.id}/conteudo`);
+        const extension = fileExtension(row.nome);
+        const document: LocalDocument = { id: row.id, name: row.nome, extension, typeLabel: documentTypeLabel(extension), size: row.tamanho, objectUrl: URL.createObjectURL(blob) };
+        categorized[row.topico].push(document);
+        loaded.push(document);
+      }
+      return categorized;
+    } catch (error) {
+      revokeDocumentUrls(loaded);
+      throw error;
+    }
   },
   async uploadPropertyDocument(propertyId: string, topic: RegistryDocumentTopicId, file: File) {
     const body = new FormData(); body.set('topico', topic); body.set('arquivo', file);
     return apiClient.request<DocumentDto>(`/imoveis/${propertyId}/documentos`, { method: 'POST', body });
   },
   removePropertyDocument: (propertyId: string, documentId: string) => apiClient.request<void>(`/imoveis/${propertyId}/documentos/${documentId}`, { method: 'DELETE' }),
+  async syncPropertyDocuments(propertyId: string, current: CategorizedDocuments, next: CategorizedDocuments) {
+    const plan = planPropertyDocumentSync(current, next);
+    if (!plan.uploads.length && !plan.removals.length) return next;
+    const uploadedIds: string[] = [];
+    try {
+      for (const upload of plan.uploads) {
+        const uploaded = await this.uploadPropertyDocument(propertyId, upload.topic, upload.file);
+        uploadedIds.push(uploaded.id);
+      }
+    } catch (error) {
+      await Promise.allSettled(uploadedIds.map((id) => this.removePropertyDocument(propertyId, id)));
+      throw error;
+    }
+    try {
+      for (const document of plan.removals) {
+        try { await this.removePropertyDocument(propertyId, document.id); }
+        catch (error) { if (!(error instanceof ApiError && error.status === 404)) throw error; }
+      }
+    } catch (error) {
+      await Promise.allSettled(uploadedIds.map((id) => this.removePropertyDocument(propertyId, id)));
+      throw error;
+    }
+    return this.listPropertyDocuments(propertyId);
+  },
   async listUnits(search = '') { const result = await apiClient.request<Collection<UnitDto>>(`/unidades${search ? `?search=${encodeURIComponent(search)}` : ''}`); return result.data.map(mapUnit); },
   async getUnit(id: string) { return mapUnit(await apiClient.request<UnitDto>(`/unidades/${id}`)); },
   async saveUnit(data: FormData, properties: PropertyRecord[], current?: UnitRecord | null) {

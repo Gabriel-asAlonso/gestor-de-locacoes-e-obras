@@ -29,8 +29,8 @@ export function buildApp(): Hono<AppEnv> {
 
   const api = new Hono<AppEnv>();
   api.use('*', async (c, next) => {
-    c.header('Cache-Control', 'no-store');
     await next();
+    if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'no-store');
   });
   api.route('/auth', authRoutes);
   api.route('/users', usersRoutes);
