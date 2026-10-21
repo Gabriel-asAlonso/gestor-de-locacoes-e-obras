@@ -27,7 +27,8 @@
     "api:typecheck": "tsc -p tsconfig.server.json",
     "api:test": "node --test \"tests/server/*.test.mjs\"",
     "test:client": "node --test \"tests/client/*.test.mjs\"",
-    "typecheck:frontend": "tsc -p tsconfig.frontend.json"
+    "typecheck:frontend": "tsc -p tsconfig.frontend.json",
+    "release:package": "node scripts/package-release.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.1",
