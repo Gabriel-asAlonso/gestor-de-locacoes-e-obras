@@ -83,7 +83,7 @@ import {
   type NegotiationTerms,
 } from "./charge-negotiation";
 import { PartialJournalUploadError, registryService, type AgencyRecord, type CategoryRecord, type ChargeBundle, type ChargeItemRecord, type ChargeRecord, type ContractRecord, type ExpenseRecord, type PortfolioRecord, type ProfessionalRecord, type PropertyRecord, type SupplierRecord, type TenantRecord, type UnitRecord, type WorkFinanceRecord, type WorkPanelRecord } from "./services/registry.service";
-import { CategorizedDocumentManager, DocumentCollection, DocumentManager } from "./document-manager";
+import { CategorizedDocumentCollection, CategorizedDocumentManager, DocumentCollection, DocumentManager } from "./document-manager";
 import { FileField } from "./file-field";
 import { ConfirmDialog, useDiscardGuard, type ConfirmPrompt } from "./confirm-dialog";
 import { ModalPortal } from "./modal-portal";
@@ -589,6 +589,8 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
   const documentsByOwnerRef = useRef(documentsByOwner);
   const [categorizedDocumentsByOwner, setCategorizedDocumentsByOwner] = useState<Record<string, CategorizedDocuments>>({});
   const categorizedDocumentsByOwnerRef = useRef(categorizedDocumentsByOwner);
+  const [registryDocumentsState, setRegistryDocumentsState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const registryDocumentsRequestRef = useRef(0);
   const [expenseRecords, setExpenseRecords] = useState<Expense[]>([]);
   const [supplierRecords, setSupplierRecords] = useState<SupplierRecord[]>([]);
   const [categoryRecords, setCategoryRecords] = useState<CategoryRecord[]>([]);
@@ -919,6 +921,37 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
       return { ...current, [ownerId]: documents };
     });
   };
+  const replacePropertyDocuments = (ownerId: string, nextDocuments: CategorizedDocuments, transientDocuments: LocalDocument[] = []) => {
+    setCategorizedDocumentsByOwner((current) => {
+      const retainedUrls = new Set(flattenCategorizedDocuments(nextDocuments).map((document) => document.objectUrl));
+      const previous = current[ownerId] ? flattenCategorizedDocuments(current[ownerId]) : [];
+      const obsolete = new Map([...previous, ...transientDocuments]
+        .filter((document) => !retainedUrls.has(document.objectUrl))
+        .map((document) => [document.objectUrl, document]));
+      revokeDocumentUrls([...obsolete.values()]);
+      return { ...current, [ownerId]: nextDocuments };
+    });
+  };
+  const openRegistryRecord = async (detail: RegistryDetail) => {
+    const requestId = ++registryDocumentsRequestRef.current;
+    setRegistryDetail(detail);
+    if (detail.kind !== "property") {
+      setRegistryDocumentsState("ready");
+      return;
+    }
+    setRegistryDocumentsState("loading");
+    try {
+      const loaded = await registryService.listPropertyDocuments(detail.record.databaseId);
+      replacePropertyDocuments(detail.record.id, loaded);
+      if (registryDocumentsRequestRef.current === requestId) setRegistryDocumentsState("ready");
+    } catch (error) {
+      reportClientError(error, "FRONTEND_PROPERTY_DOCUMENTS_LOAD_FAILED", { propertyId: detail.record.databaseId });
+      if (registryDocumentsRequestRef.current === requestId) {
+        setRegistryDocumentsState("error");
+        notify(error instanceof Error ? error.message : "Não foi possível carregar os documentos do imóvel.", "erro");
+      }
+    }
+  };
   const saveForm = async (data: FormData, documents?: FormDocuments) => {
     // Grupo 2 — unidades e locatários são persistidos via API. Erros sobem para o formulário.
     if (form === "unit") {
@@ -978,20 +1011,22 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
       return;
     }
     if (form === "property") {
-      // Grupo 1 — imóveis persistidos via API; documentos categorizados seguem locais (D16).
       const editing = editingProperty;
       const saved = await registryService.saveProperty(data, portfolioRecords, editing);
       setPropertyRecords((records) => editing ? records.map((record) => record.databaseId === saved.databaseId ? saved : record) : [...records, saved]);
       if (documents && !Array.isArray(documents)) {
-        setCategorizedDocumentsByOwner((current) => {
-          const retainedIds = new Set(flattenCategorizedDocuments(documents).map((document) => document.id));
-          const previousDocuments = current[saved.id] ? flattenCategorizedDocuments(current[saved.id]) : [];
-          revokeDocumentUrls(previousDocuments.filter((document) => !retainedIds.has(document.id)));
-          return { ...current, [saved.id]: documents };
-        });
+        const previousDocuments = categorizedDocumentsByOwner[saved.id] ?? createEmptyCategorizedDocuments();
+        try {
+          const persistedDocuments = await registryService.syncPropertyDocuments(saved.databaseId, previousDocuments, documents);
+          replacePropertyDocuments(saved.id, persistedDocuments, flattenCategorizedDocuments(documents));
+        } catch (error) {
+          setEditingProperty(saved);
+          const reason = error instanceof Error ? error.message : "falha não identificada";
+          throw new Error(`O cadastro do imóvel foi salvo, mas os documentos não foram atualizados: ${reason}`);
+        }
       }
       setForm(null); setEditingProperty(null);
-      notify(editing ? "Imóvel atualizado com sucesso." : "Imóvel criado com sucesso.", saved.id);
+      notify(editing ? "Imóvel e documentos atualizados com sucesso." : "Imóvel e documentos cadastrados com sucesso.", saved.id);
       return;
     }
     setForm(null);
@@ -1029,16 +1064,6 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     }
     setRegistryDetail(null);
   };
-  const updateRegistryDocuments = (ownerId: string, nextDocuments: CategorizedDocuments) => {
-    setCategorizedDocumentsByOwner((current) => {
-      const retainedIds = new Set(flattenCategorizedDocuments(nextDocuments).map((document) => document.id));
-      const previousDocuments = current[ownerId] ? flattenCategorizedDocuments(current[ownerId]) : [];
-      revokeDocumentUrls(previousDocuments.filter((document) => !retainedIds.has(document.id)));
-      return { ...current, [ownerId]: nextDocuments };
-    });
-    notify("Anexos do cadastro atualizados.", ownerId);
-  };
-
   // Re-read incomplete records whenever a page, drawer or form changes, so warnings follow the latest edits.
   const recordGapsRefreshKey = [page, registryDetail?.record.databaseId, selectedContract?.databaseId, editingContract?.databaseId, selectedWork?.databaseId, form].join("|");
   return <RecordGapsProvider refreshKey={recordGapsRefreshKey} canResolve={canResolveMigrations}><main className={`app-shell ${sidebarCollapsed ? "app-shell-sidebar-collapsed" : ""}`}>
@@ -1084,7 +1109,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
           />}
           {activeModule === "Módulo 1" && page === "Cobranças" && <ChargesPage charges={filteredCharges} summaryCharges={chargesInScope} negotiations={negotiationsByCharge} total={chargeRecords.length} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} statusFilter={statusFilter} setStatusFilter={setStatusFilter} onOpen={setSelectedCharge} onNew={() => { setChargeSourceContract(null); setForm("charge"); }} onReport={() => setReportOpen(true)} />}
           {activeModule === "Módulo 1" && page === "Carteiras" && <PortfoliosPage portfolios={portfolioRecords} properties={propertyRecords} units={unitRecords} search={search} setSearch={setSearch} onNew={() => { setEditingPortfolio(null); setForm("portfolio"); }} onEdit={(portfolio) => { setEditingPortfolio(portfolio); setForm("portfolio"); }} onViewProperties={(portfolio) => { changePage("Imóveis"); setPortfolioFilter(portfolio.name); }} />}
-          {activeModule === "Módulo 1" && page === "Imóveis" && <PropertiesPage properties={propertyRecords} units={unitRecords} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} onNew={() => { setEditingProperty(null); setForm("property"); }} onOpen={(property) => setRegistryDetail({ kind: "property", record: property })} />}
+          {activeModule === "Módulo 1" && page === "Imóveis" && <PropertiesPage properties={propertyRecords} units={unitRecords} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} onNew={() => { setEditingProperty(null); setForm("property"); }} onOpen={(property) => { void openRegistryRecord({ kind: "property", record: property }); }} />}
           {activeModule === "Módulo 1" && page === "Unidades" && <UnitsPage units={unitRecords} properties={propertyRecords} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} onNew={() => { setEditingUnit(null); setForm("unit"); }} onOpen={(unit) => setRegistryDetail({ kind: "unit", record: unit })} onEdit={(unit) => { setEditingUnit(unit); setForm("unit"); }} />}
           {activeModule === "Módulo 1" && page === "Locatários" && <TenantsPage tenants={tenantRecords} agencies={agencyRecords} contracts={contractRecords} charges={chargeRecords} search={search} setSearch={setSearch} onNew={() => { setEditingTenant(null); setForm("tenant"); }} onNewAgency={() => setAgencyModalOpen(true)} onOpen={(tenant) => setRegistryDetail({ kind: "tenant", record: tenant })} onEdit={(tenant) => { setEditingTenant(tenant); setForm("tenant"); }} />}
           {activeModule === "Módulo 1" && page === "Contratos" && <ContractsPage contracts={contractRecords} charges={chargeRecords} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} onNew={() => setForm("contract")} onOpen={setSelectedContract} />}
@@ -1095,7 +1120,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     {selectedCharge && <ChargeDrawer charge={selectedCharge} negotiation={negotiationsByCharge[selectedCharge.id]} receipts={receiptsByCharge[selectedCharge.id] ?? []} onClose={() => { setSelectedCharge(null); setNegotiationOpen(false); }} onReceipt={() => setReceiptOpen(true)} onNegotiate={() => setNegotiationOpen(true)} />}
     {selectedContract && <ContractDrawer contract={selectedContract} charges={chargeRecords} onClose={() => setSelectedContract(null)} onCharge={() => { setChargeSourceContract(selectedContract); setSelectedContract(null); setForm("charge"); }} onEdit={canEditContracts && selectedContract.estado === "ativo" ? () => setEditingContract(selectedContract) : undefined} />}
     {editingContract && <ContractEditModal contract={editingContract} onClose={() => setEditingContract(null)} onSave={saveContractEdit} />}
-    {registryDetail && <RegistryDetailDrawer detail={registryDetail} properties={propertyRecords} units={unitRecords} contracts={contractRecords} charges={chargeRecords} documents={registryDetail.kind === "tenant" || registryDetail.kind === "unit" ? documentsByOwner[registryDetail.record.id] ?? [] : []} categorizedDocuments={registryDetail.kind === "property" ? categorizedDocumentsByOwner[registryDetail.record.id] ?? createEmptyCategorizedDocuments() : undefined} onCategorizedDocumentsChange={(nextDocuments) => updateRegistryDocuments(registryDetail.record.id, nextDocuments)} onClose={() => setRegistryDetail(null)} onEdit={editRegistryDetail} />}
+    {registryDetail && <RegistryDetailDrawer detail={registryDetail} properties={propertyRecords} units={unitRecords} contracts={contractRecords} charges={chargeRecords} documents={registryDetail.kind === "tenant" || registryDetail.kind === "unit" ? documentsByOwner[registryDetail.record.id] ?? [] : []} categorizedDocuments={registryDetail.kind === "property" ? categorizedDocumentsByOwner[registryDetail.record.id] ?? createEmptyCategorizedDocuments() : undefined} documentState={registryDocumentsState} onClose={() => { registryDocumentsRequestRef.current++; setRegistryDetail(null); setRegistryDocumentsState("idle"); }} onEdit={registryDetail.kind === "property" && !sessionPermissionSet.has("imoveis:editar") ? undefined : editRegistryDetail} />}
     {selectedExpense && <ExpenseDrawer expense={selectedExpense} onClose={() => setSelectedExpense(null)} onStatusChange={async (status, paidIso) => {
       try {
         let saved: Expense;
@@ -3042,7 +3067,7 @@ function ContractsPage({ contracts: contractOptions, charges, search, setSearch,
 
 function InfoNote({ text }: { text: string }) { return <aside className="info-note"><span>i</span><p>{text}</p></aside>; }
 
-function RegistryDetailDrawer({ detail, properties, units, contracts, charges, documents, categorizedDocuments, onCategorizedDocumentsChange, onClose, onEdit }: { detail: RegistryDetail; properties: Property[]; units: Unit[]; contracts: Contract[]; charges: Charge[]; documents: LocalDocument[]; categorizedDocuments?: CategorizedDocuments; onCategorizedDocumentsChange: (documents: CategorizedDocuments) => void; onClose: () => void; onEdit: () => void }) {
+function RegistryDetailDrawer({ detail, properties, units, contracts, charges, documents, categorizedDocuments, documentState, onClose, onEdit }: { detail: RegistryDetail; properties: Property[]; units: Unit[]; contracts: Contract[]; charges: Charge[]; documents: LocalDocument[]; categorizedDocuments?: CategorizedDocuments; documentState: "idle" | "loading" | "ready" | "error"; onClose: () => void; onEdit?: () => void }) {
   let eyebrow = "Detalhes do cadastro";
   const title = detail.record.name;
   let fields: Array<{ label: string; value: ReactNode }>;
@@ -3143,8 +3168,8 @@ function RegistryDetailDrawer({ detail, properties, units, contracts, charges, d
     </>}
     {detail.kind === "property" && <h3 className="property-data-heading">Dados cadastrais</h3>}
     <dl className="detail-list registry-detail-list">{fields.map((field) => <div key={field.label}><dt>{field.label}</dt><dd>{field.value}</dd></div>)}</dl>
-    {categorizedDocuments ? <CategorizedDocumentManager documents={categorizedDocuments} onChange={onCategorizedDocumentsChange} /> : <section className="registry-documents" aria-labelledby="registry-documents-title"><div className="section-title"><h3 id="registry-documents-title">Documentos e imagens</h3><span>{documents.length ? `${documents.length} ${documents.length === 1 ? "anexo" : "anexos"}` : "Sem anexos"}</span></div><DocumentCollection documents={documents} emptyDescription="Nenhuma imagem ou arquivo foi anexado a este registro nesta sessão." /></section>}
-  </div><footer className={`drawer-footer ${detail.kind === "tenant" ? "tenant-detail-footer" : ""}`}><button type="button" className="secondary-button" onClick={onClose}>Fechar</button><button type="button" className="primary-button button-with-icon" onClick={onEdit}><PencilLine aria-hidden="true" />Editar cadastro</button></footer></aside></div>;
+    {categorizedDocuments ? <section className="registry-documents" aria-labelledby="registry-documents-title"><div className="section-title"><h3 id="registry-documents-title">Documentos e imagens</h3><span>{documentState === "loading" ? "Carregando…" : documentState === "error" ? "Indisponíveis" : `${flattenCategorizedDocuments(categorizedDocuments).length} anexos`}</span></div>{documentState === "loading" ? <div className="document-empty"><span className="spinner" aria-hidden="true" /><div><strong>Carregando documentos</strong><small>Consultando os arquivos persistidos deste imóvel.</small></div></div> : documentState === "error" ? <div className="document-empty" role="alert"><span aria-hidden="true">!</span><div><strong>Documentos indisponíveis</strong><small>Feche e abra novamente o imóvel para tentar outra vez.</small></div></div> : <CategorizedDocumentCollection documents={categorizedDocuments} />}</section> : <section className="registry-documents" aria-labelledby="registry-documents-title"><div className="section-title"><h3 id="registry-documents-title">Documentos e imagens</h3><span>{documents.length ? `${documents.length} ${documents.length === 1 ? "anexo" : "anexos"}` : "Sem anexos"}</span></div><DocumentCollection documents={documents} emptyDescription="Nenhuma imagem ou arquivo foi anexado a este registro nesta sessão." /></section>}
+  </div><footer className={`drawer-footer ${detail.kind === "tenant" ? "tenant-detail-footer" : ""}`}><button type="button" className="secondary-button" onClick={onClose}>Fechar</button>{onEdit && <button type="button" className="primary-button button-with-icon" onClick={onEdit} disabled={detail.kind === "property" && documentState !== "ready"}><PencilLine aria-hidden="true" />Editar cadastro</button>}</footer></aside></div>;
 }
 
 function ChargeDrawer({ charge, negotiation, receipts, onClose, onReceipt, onNegotiate }: { charge: Charge; negotiation?: ChargeNegotiation; receipts: ReceiptDraft[]; onClose: () => void; onReceipt: () => void; onNegotiate: () => void }) {
