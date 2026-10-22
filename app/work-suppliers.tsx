@@ -15,7 +15,6 @@ import {
   X,
 } from "lucide-react";
 import type { WorkSupplier, WorkSupplierStatus } from "./work-detail-mocks";
-import { FileField } from "./file-field";
 
 const now = new Date();
 const TODAY_ISO = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -212,7 +211,6 @@ function SupplierDetail({ supplier, onClose, onPayment }: { supplier: WorkSuppli
 
 function SupplierForm({ onClose, onSave }: { onClose: () => void; onSave: (data: FormData) => void }) {
   const formRef = useRef<HTMLFormElement>(null);
-  const [documents, setDocuments] = useState<string[]>([]);
   useEffect(() => { window.requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>("input")?.focus()); }, []);
   return <div className="modal-layer" role="dialog" aria-modal="true" aria-label="Adicionar fornecedor">
     <button type="button" className="drawer-backdrop" onClick={onClose} aria-label="Fechar formulário" />
@@ -226,7 +224,6 @@ function SupplierForm({ onClose, onSave }: { onClose: () => void; onSave: (data:
         <label>Data da contratação<input name="contractDateIso" type="date" defaultValue={TODAY_ISO} required /></label>
         <label>Vencimento<input name="dueDateIso" type="date" required /></label>
         <label className="full-field">Observações<textarea name="notes" rows={3} placeholder="Condições, responsáveis ou orientações relevantes" /></label>
-        <FileField className="full-field" name="documents" multiple label="Documentos ou comprovantes" optional hint="Somente os nomes dos arquivos são mantidos nesta demonstração." accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx" value={documents} onChange={setDocuments} />
       </div></div>
       <footer><button type="button" className="secondary-button" onClick={onClose}>Cancelar</button><button type="submit" className="primary-button button-with-icon"><Check aria-hidden="true" />Adicionar fornecedor</button></footer>
     </form>
@@ -235,7 +232,6 @@ function SupplierForm({ onClose, onSave }: { onClose: () => void; onSave: (data:
 
 function SupplierPaymentForm({ supplier, onClose, onSave }: { supplier: WorkSupplier; onClose: () => void; onSave: (data: FormData) => void }) {
   const pending = Math.max(0, supplier.contractedAmount - supplier.paidAmount);
-  const [document, setDocument] = useState<string[]>([]);
   return <div className="modal-layer" role="dialog" aria-modal="true" aria-label={`Registrar pagamento para ${supplier.name}`}>
     <button type="button" className="drawer-backdrop" onClick={onClose} aria-label="Fechar formulário" />
     <form className="receipt-modal work-detail-modal supplier-form-modal" onSubmit={(event) => { event.preventDefault(); onSave(new FormData(event.currentTarget)); }}>
@@ -245,7 +241,6 @@ function SupplierPaymentForm({ supplier, onClose, onSave }: { supplier: WorkSupp
         <label>Valor pago<input name="amount" type="number" min="0.01" max={pending} step="0.01" required autoFocus /></label>
         <label>Data do pagamento<input name="dateIso" type="date" defaultValue={TODAY_ISO} required /></label>
         <label className="full-field">Observação<textarea name="note" rows={3} placeholder="Parcela, medição ou referência do pagamento" /></label>
-        <FileField className="full-field" name="document" label="Comprovante" optional hint="Somente o nome do arquivo é mantido nesta demonstração." accept=".pdf,.jpg,.jpeg,.png" value={document} onChange={setDocument} />
       </div></div>
       <footer><button type="button" className="secondary-button" onClick={onClose}>Cancelar</button><button type="submit" className="primary-button button-with-icon"><Check aria-hidden="true" />Registrar pagamento</button></footer>
     </form>
