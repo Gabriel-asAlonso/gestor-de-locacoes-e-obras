@@ -43,7 +43,7 @@ export function MigrationsPage({ canResolve }: { canResolve: boolean }) {
   const replaced = (updated: MigrationIssue) => { setSelected(updated); void load(); };
 
   return <section className="logs-page migrations-page">
-    <header className="logs-heading"><div><p className="eyebrow">Implantação</p><h1>Migrações</h1><p>Pontos que ficaram pendentes na importação dos arquivos do cliente: documentos sem lugar no sistema, divergências entre contrato e planilha e dados que faltam.</p></div><button type="button" onClick={() => void load()}>Atualizar</button></header>
+    <header className="logs-heading"><div><p className="eyebrow">Pré-importação</p><h1>Dados a complementar</h1><p>Registros trazidos dos arquivos do cliente para facilitar o início da operação. As pendências orientam o preenchimento posterior e não removem nem bloqueiam esses dados.</p></div><button type="button" onClick={() => void load()}>Atualizar</button></header>
     <div className="logs-metrics">
       <article><ListChecks /><span>Em aberto<strong>{summary.abertas}</strong></span></article>
       <article className={summary.criticas ? 'critical' : ''}><AlertTriangle /><span>Críticas em aberto<strong>{summary.criticas}</strong></span></article>
@@ -134,7 +134,7 @@ function IncompleteRecords({ gaps }: { gaps: RecordGaps[] }) {
     return { entity, total: records.length, top: [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3) };
   }).filter((group) => group.total > 0);
   return <section className="logs-panel migrations-incomplete" aria-labelledby="migrations-incomplete-title">
-    <header><div><h2 id="migrations-incomplete-title">Cadastros com dados faltando</h2><p>Cada cadastro mostra um aviso na própria página. O aviso some quando o dado é preenchido.</p></div></header>
+    <header><div><h2 id="migrations-incomplete-title">Cadastros a complementar</h2><p>Cada cadastro mostra um aviso na própria página. Os dados já importados são preservados; o aviso some quando a informação for preenchida.</p></div></header>
     <div className="logs-table-wrap"><table><thead><tr><th>Tipo</th><th>Cadastros</th><th>O que mais falta</th></tr></thead><tbody>
       {groups.map((group) => <tr key={group.entity}><td><strong>{ENTITY_LABEL[group.entity]}</strong></td><td>{group.total}</td><td>{group.top.map(([title, count]) => <small key={title}>{title} ({count})</small>)}</td></tr>)}
     </tbody></table></div>

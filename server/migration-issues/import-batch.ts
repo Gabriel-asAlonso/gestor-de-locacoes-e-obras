@@ -3,8 +3,9 @@
  * and the migration issues left open). Records are created through the regular services, so the same
  * business rules apply. Every step is idempotent: existing records are reused, never duplicated,
  * which lets an interrupted run be repeated safely. `apply: false` only reports the plan.
- * Existing records are left as they are, except imóveis marked `sincronizar: true`, whose given fields
- * are written again; open issues are kept in sync with the batch (resolved ones are never touched).
+ * Existing operational records are never changed or removed by a reimport: the client completes
+ * provisional data after go-live through the normal screens. The legacy `sincronizar` flag is ignored.
+ * Open migration issues are kept in sync with the batch; resolved ones are never touched.
  */
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -17,7 +18,7 @@ import { tenantCreateSchema } from '../tenants/dto.ts';
 import { contractCreateSchema } from '../contracts/dto.ts';
 import { workCreateSchema } from '../works/dto.ts';
 import { createPortfolio } from '../portfolios/portfolios.service.ts';
-import { createProperty, updateProperty } from '../properties/properties.service.ts';
+import { createProperty } from '../properties/properties.service.ts';
 import { createUnit } from '../units/units.service.ts';
 import { createTenant } from '../tenants/tenants.service.ts';
 import { createContract } from '../contracts/contracts.service.ts';
@@ -40,7 +41,7 @@ const batchSchema = z.object({
   pendencias: z.array(z.object({ registro: key.optional() }).passthrough()).default([]),
 }).strict();
 
-type Step = { entidade: string; chave: string; acao: 'criar' | 'existente' | 'atualizar'; codigo?: string };
+type Step = { entidade: string; chave: string; acao: 'criar' | 'existente'; codigo?: string };
 type IssueResult = Awaited<ReturnType<typeof importIssues>>;
 export type ImportReport = { lote: string; aplicado: boolean; passos: Step[]; pendencias: IssueResult | { previstas: number } };
 
@@ -51,7 +52,7 @@ export async function importBatch(raw: unknown, options: { apply: boolean; conte
   const batch = batchSchema.parse(raw);
   // Validate every record up front with the real create schemas so nothing is written from a broken batch.
   const portfolios = batch.carteiras.map((item) => ({ chave: item.chave, input: portfolioCreateSchema.parse(strip(item, 'chave')) }));
-  const properties = batch.imoveis.map((item) => ({ chave: item.chave, carteira: item.carteira, sincronizar: item.sincronizar === true,
+  const properties = batch.imoveis.map((item) => ({ chave: item.chave, carteira: item.carteira,
     input: propertyCreateSchema.parse({ ...strip(item, 'chave', 'carteira', 'sincronizar'), carteiraId: placeholder }) }));
   const units = batch.unidades.map((item) => ({ chave: item.chave, imovel: item.imovel, input: unitCreateSchema.parse({ ...strip(item, 'chave', 'imovel'), imovelId: placeholder }) }));
   const tenants = batch.locatarios.map((item) => ({ chave: item.chave, input: tenantCreateSchema.parse(strip(item, 'chave')) }));
@@ -88,9 +89,8 @@ export async function importBatch(raw: unknown, options: { apply: boolean; conte
     const carteiraId = id('carteira', item.carteira);
     const [found] = carteiraId ? await withRead((db) => db.select({ id: imoveis.id, codigo: imoveis.codigo }).from(imoveis)
       .where(and(eq(imoveis.carteira_id, carteiraId), sql`lower(trim(${imoveis.nome})) = lower(trim(${item.input.nome}))`)).limit(1)) : [];
-    if (found && item.sincronizar && options.apply) await updateProperty(found.id, strip(item.input, 'carteiraId', 'tipo') as Parameters<typeof updateProperty>[1], options.context);
     const record = found ?? (options.apply ? await createProperty({ ...item.input, carteiraId: carteiraId! }, options.context) : undefined);
-    remember('imovel', item.chave, record as { id: string; codigo: string } | undefined, !found ? 'criar' : item.sincronizar ? 'atualizar' : 'existente');
+    remember('imovel', item.chave, record as { id: string; codigo: string } | undefined, found ? 'existente' : 'criar');
   }
   for (const item of units) {
     const imovelId = id('imovel', item.imovel);

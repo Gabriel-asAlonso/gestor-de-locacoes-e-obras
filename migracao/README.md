@@ -32,6 +32,9 @@ As obras (Joaquina e Zarif) e os recebimentos de 2026 **não** foram importados 
 
 A importação é idempotente: carteiras/imóveis/unidades são reaproveitados pelo nome, locatários pelo CPF/CNPJ,
 contratos por imóvel + locatário + início e pendências pelo código. Se for interrompida, basta repetir.
+Ela é **aditiva e preservadora**: reimportar não exclui nem altera os cadastros operacionais que já existirem,
+inclusive quando o lote antigo trouxer `sincronizar: true`. Informações provisórias e pendências são intencionais
+nesta pré-importação; o cliente deve completá-las nas telas do sistema após a entrada em produção.
 Para gerar o JSON de novo após corrigir dados: `node migracao/dados/gerar-lote-cliente-2026-10.mjs`
 (novas pendências sempre no fim da lista, para não mudar os códigos já importados).
 

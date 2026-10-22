@@ -36,7 +36,7 @@ export function useRecordGaps(entidade: RecordGapEntity, id: string | undefined)
 export function MissingDataBadge({ entidade, id }: { entidade: RecordGapEntity; id: string | undefined }) {
   const gaps = useRecordGaps(entidade, id);
   if (!gaps) return null;
-  return <span className="missing-data-badge" title={gaps.itens.map((item) => item.titulo).join('\n')}><AlertTriangle aria-hidden="true" />Dados pendentes</span>;
+  return <span className="missing-data-badge" title={gaps.itens.map((item) => item.titulo).join('\n')}><AlertTriangle aria-hidden="true" />A complementar</span>;
 }
 
 /** Warning shown at the top of a record page listing what is missing or provisional. */
@@ -53,8 +53,8 @@ export function MissingDataNotice({ entidade, id, editHint }: { entidade: Record
     finally { setBusy(''); }
   };
   return <section className="missing-data-notice" aria-labelledby={`missing-data-${gaps.registroId}`}>
-    <header><AlertTriangle aria-hidden="true" /><div><h3 id={`missing-data-${gaps.registroId}`}>Faltam informações neste cadastro</h3>
-      <p>Cadastro importado com dados incompletos ou provisórios. {editHint ?? 'Complete os campos abaixo quando as informações forem confirmadas; o aviso some sozinho quando o dado é preenchido.'}</p></div></header>
+    <header><AlertTriangle aria-hidden="true" /><div><h3 id={`missing-data-${gaps.registroId}`}>Dados a complementar</h3>
+      <p>Este cadastro veio da pré-importação e permanece disponível para uso. Nenhuma informação será removida automaticamente. {editHint ?? 'Complete os campos abaixo quando as informações forem confirmadas; o aviso some sozinho quando o dado é preenchido.'}</p></div></header>
     <ul>{gaps.itens.map((item, index) => <li key={`${item.titulo}-${index}`}>
       <span className={`log-level ${SEVERITY_TONE[item.severidade]}`}>{MIGRATION_SEVERITY_LABEL[item.severidade]}</span>
       <div><strong>{item.titulo}</strong>{item.descricao && <small>{item.descricao}</small>}{item.pendenciaCodigo && <small className="missing-data-code">Pendência {item.pendenciaCodigo} · resolva quando confirmar o dado</small>}</div>
