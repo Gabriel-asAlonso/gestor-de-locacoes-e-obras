@@ -74,3 +74,21 @@ node node_modules/vite/bin/vite.js build
 4. Inicie os serviços e valide login, dados e anexos antes de liberar o acesso dos usuários.
 
 Não execute importações de lote sobre uma base em operação sem a conferência responsável: a pré-importação é aditiva e preserva os cadastros existentes.
+
+## Aceite após a publicação
+
+Antes de liberar o sistema aos usuários, um responsável técnico deve registrar o resultado destas verificações no ambiente publicado:
+
+1. A interface usa a URL de API de produção (ou o proxy `/api`) e a API responde sem erro de CORS.
+2. Um administrador consegue entrar e consultar os cadastros pré-importados, sem executar nova importação.
+3. Um cadastro de teste controlado pode ser criado, atualizado e recarregado sem perda de dados; ele deve ser removido pelo fluxo normal se não for necessário.
+4. Um anexo permitido pode ser enviado, listado após recarregar, baixado e retirado pelo fluxo normal.
+5. Um perfil somente-leitura consulta o recurso, mas recebe bloqueio ao tentar criar, alterar, anexar ou retirar dados.
+6. Banco SQLite e diretório de uploads permanecem fora do diretório público da interface e fora de qualquer rotina de sincronização de código.
+7. O backup executado antes da atualização está identificado e sua restauração foi validada em local seguro.
+
+## Reversão segura
+
+Se houver falha de publicação, interrompa a liberação de novos usuários e preserve os logs do incidente. Restaure juntos o banco SQLite e o diretório de uploads a partir do mesmo ponto de backup, retorne o código ao pacote anterior aprovado e então valide login, cadastros e anexos.
+
+Não use `npm run db:rollback` em uma base com dados operacionais: o comando é restrito a bases vazias. Também não execute `db:seed` nem `db:import` como procedimento de reversão.
