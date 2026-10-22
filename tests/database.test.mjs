@@ -112,7 +112,7 @@ test('database on 0010 upgrades through every later migration',()=>{
   try {
     applyMigrationPrefix(raw,11);
     assert.deepEqual(migrate(raw),migrationFiles().slice(11).map(file=>file.tag));
-    assert.equal(assertMigrationsReady(raw).tag,'0015_reforcos_integridade_incrementais');
+    assert.equal(assertMigrationsReady(raw).tag,'0016_greedy_shooting_star');
     assert.deepEqual(raw.prepare('PRAGMA foreign_key_check').all(),[]);
   } finally {raw.close();}
 });
@@ -120,9 +120,9 @@ test('database on immutable 0013 upgrades through 0014 and 0015, then rejects in
   const raw=openSqlite(':memory:');
   try {
     applyMigrationPrefix(raw,14);
-    assert.throws(()=>assertMigrationsReady(raw),/Migrations pendentes: 0014_migracao_pendencias, 0015_reforcos_integridade_incrementais/);
-    assert.deepEqual(migrate(raw),['0014_migracao_pendencias','0015_reforcos_integridade_incrementais']);
-    assert.deepEqual(assertMigrationsReady(raw),{tag:'0015_reforcos_integridade_incrementais',migrations:16});
+    assert.throws(()=>assertMigrationsReady(raw),/Migrations pendentes: 0014_migracao_pendencias, 0015_reforcos_integridade_incrementais, 0016_greedy_shooting_star/);
+    assert.deepEqual(migrate(raw),['0014_migracao_pendencias','0015_reforcos_integridade_incrementais','0016_greedy_shooting_star']);
+    assert.deepEqual(assertMigrationsReady(raw),{tag:'0016_greedy_shooting_star',migrations:17});
     raw.exec("BEGIN; INSERT INTO __write_context(id,contexto_ator) VALUES(1,'teste-0015')");
     assert.throws(()=>raw.exec("INSERT INTO imobiliarias(codigo,razao_social,documento,creci,contato_nome,observacoes) VALUES('IMO-0015','Teste','123','CRECI','Contato','   ')") ,/imobiliarias_observacoes_text/);
     raw.exec('ROLLBACK');
@@ -306,8 +306,8 @@ test('documents require typed FK target and content before availability',async t
   const {database}=await fixture(t),b=await base(database);
   const document=await database.transaction(system,db=>add(db,s.documentos,{nome_original:'referencia.pdf'}));
   await fail(()=>database.transaction(system,db=>db.insert(s.documentos).values({nome_original:'Inexistente.pdf',estado:'disponivel'})),/CHECK/);
-  await fail(()=>database.transaction(system,db=>db.insert(s.documento_vinculos).values({documento_id:document.id})),/CHECK/);
-  await database.transaction(system,db=>db.insert(s.documento_vinculos).values({documento_id:document.id,despesa_id:b.despesa.id}));
+  await fail(()=>database.transaction(system,db=>db.insert(s.documento_vinculos).values({documento_id:document.id,papel:'anexo'})),/CHECK/);
+  await database.transaction(system,db=>db.insert(s.documento_vinculos).values({documento_id:document.id,papel:'anexo',despesa_id:b.despesa.id}));
   await fail(()=>database.transaction(system,db=>db.delete(s.documentos).where(eq(s.documentos.id,document.id))),/Exclusao/);
 });
 test('audit is append-only, excludes credentials, rolls back with the original write',async t=>{

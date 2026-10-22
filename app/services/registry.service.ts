@@ -1,4 +1,4 @@
-import { createEmptyCategorizedDocuments, documentTypeLabel, fileExtension, planPropertyDocumentSync, revokeDocumentUrls, type CategorizedDocuments, type LocalDocument, type RegistryDocumentTopicId } from '../local-documents';
+import { createEmptyCategorizedDocuments, documentTypeLabel, fileExtension, planDocumentSync, planPropertyDocumentSync, revokeDocumentUrls, type CategorizedDocuments, type LocalDocument, type RegistryDocumentTopicId } from '../local-documents';
 import type { WorkAttention, WorkCommitment, WorkInterventionType, WorkPriority, WorkRecord, WorkRisk, WorkStatus } from '../works-mocks';
 import type { WorkActivity, WorkActivityStatus, WorkContribution, WorkFinancialEntry, WorkJournalEntry, WorkPartner, WorkPendingItem, WorkSupplier, WorkSupplierStatus, WorkTeamAllocation } from '../work-detail-mocks';
 import { ApiError } from './api-client';
@@ -19,6 +19,8 @@ type PropertyDto = {
   unidadesTotal: number; unidadesOcupadas: number;
 };
 type DocumentDto = { id: string; nome: string; mimeType: string; tamanho: number; topico: RegistryDocumentTopicId };
+type LinkedDocumentDto = Omit<DocumentDto, 'topico'> & { papel: string };
+export type LinkedDocumentKind = 'unidade' | 'locatario' | 'contrato' | 'cobranca' | 'cobranca_item' | 'recebimento' | 'negociacao' | 'despesa';
 
 export type PortfolioRecord = {
   databaseId: string; id: string; name: string; holder: string; document: string; properties: number; units: number; occupiedUnits: number;
@@ -655,6 +657,10 @@ async function fetchChargeBundle(databaseId: string): Promise<ChargeBundle> {
 }
 const toCents = (value: number) => Math.round(value * 100);
 
+function linkedDocumentPath(kind: Exclude<LinkedDocumentKind, 'cobranca_item'>) {
+  return ({ unidade: 'unidades', locatario: 'locatarios', contrato: 'contratos', cobranca: 'cobrancas', recebimento: 'recebimentos', negociacao: 'negociacoes', despesa: 'despesas' } as const)[kind];
+}
+
 export const registryService = {
   async listPortfolios(search = '') { const result = await apiClient.request<Collection<PortfolioDto>>(`/carteiras${search ? `?search=${encodeURIComponent(search)}` : ''}`); return result.data.map(mapPortfolio); },
   async savePortfolio(data: FormData, current?: PortfolioRecord | null) {
@@ -717,6 +723,53 @@ export const registryService = {
       throw error;
     }
     return this.listPropertyDocuments(propertyId);
+  },
+  async listLinkedDocuments(kind: LinkedDocumentKind, id: string, chargeId?: string): Promise<LocalDocument[]> {
+    const path = kind === 'cobranca_item' ? `/cobrancas/${chargeId}/${'itens'}/${id}/documentos` : `/${linkedDocumentPath(kind)}/${id}/documentos`;
+    const result = await apiClient.request<Collection<LinkedDocumentDto>>(path);
+    const loaded: LocalDocument[] = [];
+    try {
+      for (const row of result.data) {
+        const blob = await apiClient.requestBlob(`/documentos/${row.id}/conteudo`);
+        const extension = fileExtension(row.nome);
+        const document: LocalDocument = { id: row.id, name: row.nome, extension, typeLabel: documentTypeLabel(extension), size: row.tamanho, objectUrl: URL.createObjectURL(blob) };
+        loaded.push(document);
+      }
+      return loaded;
+    } catch (error) {
+      revokeDocumentUrls(loaded);
+      throw error;
+    }
+  },
+  async uploadLinkedDocument(kind: LinkedDocumentKind, id: string, file: File, chargeId?: string) {
+    const body = new FormData(); body.set('arquivo', file);
+    const path = kind === 'cobranca_item' ? `/cobrancas/${chargeId}/${'itens'}/${id}/documentos` : `/${linkedDocumentPath(kind)}/${id}/documentos`;
+    return apiClient.request<LinkedDocumentDto>(path, { method: 'POST', body });
+  },
+  async removeLinkedDocument(kind: LinkedDocumentKind, id: string, documentId: string, chargeId?: string) {
+    const path = kind === 'cobranca_item' ? `/cobrancas/${chargeId}/${'itens'}/${id}/documentos/${documentId}` : `/${linkedDocumentPath(kind)}/${id}/documentos/${documentId}`;
+    return apiClient.request<void>(path, { method: 'DELETE' });
+  },
+  async syncLinkedDocuments(kind: LinkedDocumentKind, id: string, current: LocalDocument[], next: LocalDocument[], chargeId?: string) {
+    const plan = planDocumentSync(current, next);
+    if (!plan.uploads.length && !plan.removals.length) return next;
+    const uploadedIds: string[] = [];
+    try {
+      for (const upload of plan.uploads) uploadedIds.push((await this.uploadLinkedDocument(kind, id, upload.file, chargeId)).id);
+    } catch (error) {
+      await Promise.allSettled(uploadedIds.map((documentId) => this.removeLinkedDocument(kind, id, documentId, chargeId)));
+      throw error;
+    }
+    try {
+      for (const document of plan.removals) {
+        try { await this.removeLinkedDocument(kind, id, document.id, chargeId); }
+        catch (error) { if (!(error instanceof ApiError && error.status === 404)) throw error; }
+      }
+    } catch (error) {
+      await Promise.allSettled(uploadedIds.map((documentId) => this.removeLinkedDocument(kind, id, documentId, chargeId)));
+      throw error;
+    }
+    return this.listLinkedDocuments(kind, id, chargeId);
   },
   async listUnits(search = '') { const result = await apiClient.request<Collection<UnitDto>>(`/unidades${search ? `?search=${encodeURIComponent(search)}` : ''}`); return result.data.map(mapUnit); },
   async getUnit(id: string) { return mapUnit(await apiClient.request<UnitDto>(`/unidades/${id}`)); },
