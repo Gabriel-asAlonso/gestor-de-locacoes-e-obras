@@ -1,16 +1,24 @@
 import { Hono } from 'hono';
+import { z } from 'zod';
 import type { AppEnv } from '../common/types.ts';
-import { created, ok } from '../common/http.ts';
-import { NotFoundError } from '../common/errors.ts';
+import { created, noContent, ok } from '../common/http.ts';
+import { NotFoundError, ValidationError } from '../common/errors.ts';
 import { readJson, readParams, readQuery } from '../common/validation.ts';
 import { requireAuth } from '../auth/auth.middleware.ts';
 import { requirePermission } from '../permissions/authorize.middleware.ts';
 import { PERMISSIONS } from '../permissions/permissions.ts';
 import { chargeCreateSchema, chargeIdSchema, chargeListQuerySchema } from './dto.ts';
 import { createCharge, findCharge, listCharges } from './charges.service.ts';
+import { addLinkedDocument, listLinkedDocuments, retireLinkedDocument } from '../documents/documents.service.ts';
 
 export const chargesRoutes = new Hono<AppEnv>();
 chargesRoutes.use('*', requireAuth);
 chargesRoutes.get('/', requirePermission(PERMISSIONS.COBRANCAS_LER), async (c) => c.json(await listCharges(readQuery(c, chargeListQuerySchema))));
 chargesRoutes.get('/:id', requirePermission(PERMISSIONS.COBRANCAS_LER), async (c) => { const row = await findCharge(readParams(c, chargeIdSchema).id); if (!row) throw new NotFoundError('Cobrança não encontrada.'); return ok(c, row); });
 chargesRoutes.post('/', requirePermission(PERMISSIONS.COBRANCAS_CRIAR), async (c) => created(c, await createCharge(await readJson(c, chargeCreateSchema), { actorId: c.get('user').id })));
+chargesRoutes.get('/:id/documentos', requirePermission(PERMISSIONS.COBRANCAS_LER), async (c) => c.json(await listLinkedDocuments({ kind: 'cobranca', id: readParams(c, chargeIdSchema).id })));
+chargesRoutes.post('/:id/documentos', requirePermission(PERMISSIONS.COBRANCAS_CRIAR), async (c) => { const { id } = readParams(c, chargeIdSchema); const body = await c.req.parseBody(); if (!(body.arquivo instanceof File)) throw new ValidationError('Informe um arquivo válido.'); return created(c, await addLinkedDocument({ kind: 'cobranca', id }, body.arquivo, { actorId: c.get('user').id })); });
+chargesRoutes.delete('/:id/documentos/:documentId', requirePermission(PERMISSIONS.COBRANCAS_CRIAR), async (c) => { const params = readParams(c, z.object({ id: z.string().uuid(), documentId: z.string().uuid() }).strict()); await retireLinkedDocument({ kind: 'cobranca', id: params.id }, params.documentId, { actorId: c.get('user').id }); return noContent(c); });
+chargesRoutes.get('/:id/itens/:itemId/documentos', requirePermission(PERMISSIONS.COBRANCAS_LER), async (c) => { const params = readParams(c, z.object({ id: z.string().uuid(), itemId: z.string().uuid() }).strict()); return c.json(await listLinkedDocuments({ kind: 'cobranca_item', id: params.itemId, cobrancaId: params.id })); });
+chargesRoutes.post('/:id/itens/:itemId/documentos', requirePermission(PERMISSIONS.COBRANCAS_CRIAR), async (c) => { const params = readParams(c, z.object({ id: z.string().uuid(), itemId: z.string().uuid() }).strict()); const body = await c.req.parseBody(); if (!(body.arquivo instanceof File)) throw new ValidationError('Informe um arquivo válido.'); return created(c, await addLinkedDocument({ kind: 'cobranca_item', id: params.itemId, cobrancaId: params.id }, body.arquivo, { actorId: c.get('user').id })); });
+chargesRoutes.delete('/:id/itens/:itemId/documentos/:documentId', requirePermission(PERMISSIONS.COBRANCAS_CRIAR), async (c) => { const params = readParams(c, z.object({ id: z.string().uuid(), itemId: z.string().uuid(), documentId: z.string().uuid() }).strict()); await retireLinkedDocument({ kind: 'cobranca_item', id: params.itemId, cobrancaId: params.id }, params.documentId, { actorId: c.get('user').id }); return noContent(c); });

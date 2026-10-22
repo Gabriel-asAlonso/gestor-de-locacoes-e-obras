@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
-import { and, asc, eq } from 'drizzle-orm';
-import { documento_imovel_vinculos, documento_vinculos, documentos, imoveis } from '../../db/schema.ts';
+import { and, asc, desc, eq } from 'drizzle-orm';
+import { cobranca_itens, cobrancas, contratos, despesas, documento_imovel_vinculos, documento_vinculos, documentos, imoveis, locatarios, negociacoes, recebimentos, unidades } from '../../db/schema.ts';
 import { loadConfig } from '../config/env.ts';
 import { BusinessRuleError, NotFoundError, ValidationError } from '../common/errors.ts';
 import { withRead, withTransaction, type Audit, type WriteContext, type WriteDb } from '../database/connection.ts';
@@ -15,6 +15,15 @@ export const PROPERTY_DOCUMENT_TOPICS = [
   'handover-inspection', 'maintenance', 'lease-contract',
 ] as const;
 export type PropertyDocumentTopic = (typeof PROPERTY_DOCUMENT_TOPICS)[number];
+
+export const LINKED_DOCUMENT_KINDS = ['unidade', 'locatario', 'contrato', 'cobranca', 'cobranca_item', 'recebimento', 'negociacao', 'despesa'] as const;
+export type LinkedDocumentKind = (typeof LINKED_DOCUMENT_KINDS)[number];
+export type LinkedDocumentTarget = { kind: LinkedDocumentKind; id: string; cobrancaId?: string };
+const LINKED_DOCUMENT_ROLE: Record<LinkedDocumentKind, typeof documento_vinculos.$inferInsert.papel> = {
+  unidade: 'anexo', locatario: 'anexo', contrato: 'contrato_assinado', cobranca: 'anexo',
+  cobranca_item: 'documento_suporte', recebimento: 'comprovante', negociacao: 'acordo', despesa: 'anexo',
+};
+const SINGLE_DOCUMENT_KINDS = new Set<LinkedDocumentKind>(['contrato', 'cobranca_item', 'recebimento', 'negociacao', 'despesa']);
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MIME_BY_EXTENSION: Record<string, string> = {
@@ -108,7 +117,7 @@ export async function addPropertyDocument(propertyId: string, topic: PropertyDoc
 }
 
 /** Shared file ingest: metadata and a typed link commit atomically; failed writes remove the orphan blob. */
-export async function persistLinkedFile(file: File, context: WriteContext, link: (db: WriteDb, audit: Audit, documentId: string) => Promise<void>) {
+export async function persistLinkedFile(file: File, context: WriteContext, link: (db: WriteDb, audit: Audit, documentId: string) => Promise<void>, options?: { beforeInsert?: (db: WriteDb, audit: Audit) => Promise<string | null> }) {
   const extension = extname(file.name).slice(1).toLowerCase();
   const mimeType = MIME_BY_EXTENSION[extension];
   if (!mimeType) throw new ValidationError('Formato de arquivo não permitido.');
@@ -129,9 +138,10 @@ export async function persistLinkedFile(file: File, context: WriteContext, link:
   }
   try {
     return await withTransaction(context, async (db, audit) => {
+      const versaoAnteriorId = options?.beforeInsert ? await options.beforeInsert(db, audit) : null;
       const [document] = await db.insert(documentos).values({
         nome_original: originalName, estado: 'disponivel', mime_type: mimeType,
-        tamanho_bytes: file.size, chave_armazenamento: key, hash_sha256: hash, created_by: audit.created_by,
+        tamanho_bytes: file.size, chave_armazenamento: key, hash_sha256: hash, versao_anterior_id: versaoAnteriorId, created_by: audit.created_by,
       }).returning({ id: documentos.id });
       await link(db, audit, document!.id);
       return document!.id;
@@ -144,6 +154,82 @@ export async function persistLinkedFile(file: File, context: WriteContext, link:
   }
 }
 
+function targetLinkCondition(target: LinkedDocumentTarget) {
+  switch (target.kind) {
+    case 'unidade': return eq(documento_vinculos.unidade_id, target.id);
+    case 'locatario': return eq(documento_vinculos.locatario_id, target.id);
+    case 'contrato': return eq(documento_vinculos.contrato_id, target.id);
+    case 'cobranca': return eq(documento_vinculos.cobranca_id, target.id);
+    case 'cobranca_item': return eq(documento_vinculos.cobranca_item_id, target.id);
+    case 'recebimento': return eq(documento_vinculos.recebimento_id, target.id);
+    case 'negociacao': return eq(documento_vinculos.negociacao_id, target.id);
+    case 'despesa': return eq(documento_vinculos.despesa_id, target.id);
+  }
+}
+
+function targetLinkValues(target: LinkedDocumentTarget, documentId: string, createdBy: string | null) {
+  const targetColumn = `${target.kind}_id` as const;
+  return { documento_id: documentId, papel: LINKED_DOCUMENT_ROLE[target.kind], created_by: createdBy, [targetColumn]: target.id };
+}
+
+async function assertLinkedDocumentTarget(target: LinkedDocumentTarget) {
+  const exists = await withRead(async (db) => {
+    switch (target.kind) {
+      case 'unidade': return (await db.select({ id: unidades.id }).from(unidades).where(eq(unidades.id, target.id)).limit(1)).length > 0;
+      case 'locatario': return (await db.select({ id: locatarios.id }).from(locatarios).where(eq(locatarios.id, target.id)).limit(1)).length > 0;
+      case 'contrato': return (await db.select({ id: contratos.id }).from(contratos).where(eq(contratos.id, target.id)).limit(1)).length > 0;
+      case 'cobranca': return (await db.select({ id: cobrancas.id }).from(cobrancas).where(eq(cobrancas.id, target.id)).limit(1)).length > 0;
+      case 'cobranca_item': return (await db.select({ id: cobranca_itens.id }).from(cobranca_itens).where(and(eq(cobranca_itens.id, target.id), target.cobrancaId ? eq(cobranca_itens.cobranca_id, target.cobrancaId) : undefined)).limit(1)).length > 0;
+      case 'recebimento': return (await db.select({ id: recebimentos.id }).from(recebimentos).where(eq(recebimentos.id, target.id)).limit(1)).length > 0;
+      case 'negociacao': return (await db.select({ id: negociacoes.id }).from(negociacoes).where(eq(negociacoes.id, target.id)).limit(1)).length > 0;
+      case 'despesa': return (await db.select({ id: despesas.id }).from(despesas).where(eq(despesas.id, target.id)).limit(1)).length > 0;
+    }
+  });
+  if (!exists) throw new NotFoundError('Registro não encontrado para vincular o documento.');
+}
+
+export async function listLinkedDocuments(target: LinkedDocumentTarget) {
+  await assertLinkedDocumentTarget(target);
+  const data = await withRead((db) => db.select({
+    id: documentos.id, nome: documentos.nome_original, mimeType: documentos.mime_type,
+    tamanho: documentos.tamanho_bytes, papel: documento_vinculos.papel, createdAt: documentos.created_at,
+  }).from(documento_vinculos).innerJoin(documentos, eq(documentos.id, documento_vinculos.documento_id))
+    .where(and(targetLinkCondition(target), eq(documentos.estado, 'disponivel')))
+    .orderBy(asc(documentos.created_at), asc(documentos.id)));
+  return { data };
+}
+
+export async function addLinkedDocument(target: LinkedDocumentTarget, file: File, context: WriteContext) {
+  await assertLinkedDocumentTarget(target);
+  const id = await persistLinkedFile(file, context, async (db, audit, documentId) => {
+    await db.insert(documento_vinculos).values(targetLinkValues(target, documentId, audit.created_by));
+  }, SINGLE_DOCUMENT_KINDS.has(target.kind) ? {
+    beforeInsert: async (db, audit) => {
+      const previous = await db.select({ id: documentos.id }).from(documento_vinculos)
+        .innerJoin(documentos, eq(documentos.id, documento_vinculos.documento_id))
+        .where(and(targetLinkCondition(target), eq(documento_vinculos.papel, LINKED_DOCUMENT_ROLE[target.kind]), eq(documentos.estado, 'disponivel')))
+        .orderBy(desc(documentos.created_at), desc(documentos.id)).limit(1);
+      if (!previous[0]) return null;
+      await db.update(documentos).set({ estado: 'retirado', retirado_em: audit.updated_at, retirado_por: audit.updated_by })
+        .where(eq(documentos.id, previous[0].id));
+      return previous[0].id;
+    },
+  } : undefined);
+  const { data } = await listLinkedDocuments(target);
+  return data.find((item) => item.id === id)!;
+}
+
+export async function retireLinkedDocument(target: LinkedDocumentTarget, documentId: string, context: WriteContext) {
+  await assertLinkedDocumentTarget(target);
+  const [found] = await withRead((db) => db.select({ id: documentos.id }).from(documento_vinculos)
+    .innerJoin(documentos, eq(documentos.id, documento_vinculos.documento_id))
+    .where(and(targetLinkCondition(target), eq(documentos.id, documentId), eq(documentos.estado, 'disponivel'))).limit(1));
+  if (!found) throw new NotFoundError('Documento não encontrado neste registro.');
+  await withTransaction(context, async (db, audit) => {
+    await db.update(documentos).set({ estado: 'retirado', retirado_em: audit.updated_at, retirado_por: audit.updated_by }).where(eq(documentos.id, documentId));
+  });
+}
+
 export async function documentReadPermissions(documentId: string) {
   const [document] = await withRead((db) => db.select({ id: documentos.id }).from(documentos)
     .where(and(eq(documentos.id, documentId), eq(documentos.estado, 'disponivel'))).limit(1));
@@ -152,6 +238,9 @@ export async function documentReadPermissions(documentId: string) {
     withRead((db) => db.select({ id: documento_imovel_vinculos.id }).from(documento_imovel_vinculos)
       .where(eq(documento_imovel_vinculos.documento_id, documentId)).limit(1)),
     withRead((db) => db.select({
+      unidadeId: documento_vinculos.unidade_id, locatarioId: documento_vinculos.locatario_id, contratoId: documento_vinculos.contrato_id,
+      cobrancaId: documento_vinculos.cobranca_id, cobrancaItemId: documento_vinculos.cobranca_item_id,
+      recebimentoId: documento_vinculos.recebimento_id, negociacaoId: documento_vinculos.negociacao_id,
       despesaId: documento_vinculos.despesa_id,
       pagamentoId: documento_vinculos.pagamento_despesa_id,
       diarioId: documento_vinculos.diario_id,
@@ -159,6 +248,12 @@ export async function documentReadPermissions(documentId: string) {
   ]);
   const permissions = new Set<string>();
   if (propertyLinks.length) permissions.add(PERMISSIONS.IMOVEIS_LER);
+  if (genericLinks.some((link) => link.unidadeId)) permissions.add(PERMISSIONS.UNIDADES_LER);
+  if (genericLinks.some((link) => link.locatarioId)) permissions.add(PERMISSIONS.LOCATARIOS_LER);
+  if (genericLinks.some((link) => link.contratoId)) permissions.add(PERMISSIONS.CONTRATOS_LER);
+  if (genericLinks.some((link) => link.cobrancaId || link.cobrancaItemId)) permissions.add(PERMISSIONS.COBRANCAS_LER);
+  if (genericLinks.some((link) => link.recebimentoId)) permissions.add(PERMISSIONS.RECEBIMENTOS_LER);
+  if (genericLinks.some((link) => link.negociacaoId)) permissions.add(PERMISSIONS.NEGOCIACOES_LER);
   if (genericLinks.some((link) => link.despesaId || link.pagamentoId)) permissions.add(PERMISSIONS.DESPESAS_LER);
   if (genericLinks.some((link) => link.diarioId)) permissions.add(PERMISSIONS.OBRAS_LER);
   if (!permissions.size) throw new NotFoundError('Documento não encontrado.');

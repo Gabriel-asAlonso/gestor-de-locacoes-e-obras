@@ -82,7 +82,7 @@ import {
   type ChargeNegotiation,
   type NegotiationTerms,
 } from "./charge-negotiation";
-import { PartialJournalUploadError, registryService, type AgencyRecord, type CategoryRecord, type ChargeBundle, type ChargeItemRecord, type ChargeRecord, type ContractRecord, type ExpenseRecord, type PortfolioRecord, type ProfessionalRecord, type PropertyRecord, type SupplierRecord, type TenantRecord, type UnitRecord, type WorkFinanceRecord, type WorkPanelRecord } from "./services/registry.service";
+import { PartialJournalUploadError, registryService, type AgencyRecord, type CategoryRecord, type ChargeBundle, type ChargeItemRecord, type ChargeRecord, type ContractRecord, type ExpenseRecord, type LinkedDocumentKind, type PortfolioRecord, type ProfessionalRecord, type PropertyRecord, type SupplierRecord, type TenantRecord, type UnitRecord, type WorkFinanceRecord, type WorkPanelRecord } from "./services/registry.service";
 import { CategorizedDocumentCollection, CategorizedDocumentManager, DocumentCollection, DocumentManager } from "./document-manager";
 import { FileField } from "./file-field";
 import { ConfirmDialog, useDiscardGuard, type ConfirmPrompt } from "./confirm-dialog";
@@ -913,11 +913,10 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
       notify(error instanceof Error ? error.message : "Não foi possível registrar a negociação.", "erro");
     }
   };
-  const persistOwnerDocuments = (ownerId: string, documents?: FormDocuments) => {
-    if (!documents || !Array.isArray(documents)) return;
+  const replaceOwnerDocuments = (ownerId: string, documents: LocalDocument[]) => {
     setDocumentsByOwner((current) => {
-      const retainedIds = new Set(documents.map((document) => document.id));
-      revokeDocumentUrls((current[ownerId] ?? []).filter((document) => !retainedIds.has(document.id)));
+      const retainedUrls = new Set(documents.map((document) => document.objectUrl));
+      revokeDocumentUrls((current[ownerId] ?? []).filter((document) => !retainedUrls.has(document.objectUrl)));
       return { ...current, [ownerId]: documents };
     });
   };
@@ -935,14 +934,15 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
   const openRegistryRecord = async (detail: RegistryDetail) => {
     const requestId = ++registryDocumentsRequestRef.current;
     setRegistryDetail(detail);
-    if (detail.kind !== "property") {
-      setRegistryDocumentsState("ready");
-      return;
-    }
     setRegistryDocumentsState("loading");
     try {
-      const loaded = await registryService.listPropertyDocuments(detail.record.databaseId);
-      replacePropertyDocuments(detail.record.id, loaded);
+      if (detail.kind === "property") {
+        const loaded = await registryService.listPropertyDocuments(detail.record.databaseId);
+        replacePropertyDocuments(detail.record.id, loaded);
+      } else {
+        const kind: LinkedDocumentKind = detail.kind === 'unit' ? 'unidade' : 'locatario';
+        replaceOwnerDocuments(detail.record.id, await registryService.listLinkedDocuments(kind, detail.record.databaseId));
+      }
       if (registryDocumentsRequestRef.current === requestId) setRegistryDocumentsState("ready");
     } catch (error) {
       reportClientError(error, "FRONTEND_PROPERTY_DOCUMENTS_LOAD_FAILED", { propertyId: detail.record.databaseId });
@@ -952,13 +952,27 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
       }
     }
   };
+  const beginRegistryEdit = async (detail: Exclude<RegistryDetail, { kind: 'property' }>) => {
+    try {
+      const kind: LinkedDocumentKind = detail.kind === 'unit' ? 'unidade' : 'locatario';
+      replaceOwnerDocuments(detail.record.id, await registryService.listLinkedDocuments(kind, detail.record.databaseId));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Não foi possível carregar os documentos do cadastro.', 'erro');
+      return;
+    }
+    if (detail.kind === 'unit') setEditingUnit(detail.record); else setEditingTenant(detail.record);
+    setForm(detail.kind);
+  };
   const saveForm = async (data: FormData, documents?: FormDocuments) => {
     // Grupo 2 — unidades e locatários são persistidos via API. Erros sobem para o formulário.
     if (form === "unit") {
       const editing = editingUnit;
       const saved = await registryService.saveUnit(data, propertyRecords, editing);
       setUnitRecords((records) => editing ? records.map((record) => record.databaseId === saved.databaseId ? saved : record) : [...records, saved]);
-      persistOwnerDocuments(saved.id, documents);
+      if (documents && Array.isArray(documents)) {
+        try { replaceOwnerDocuments(saved.id, await registryService.syncLinkedDocuments('unidade', saved.databaseId, documentsByOwner[saved.id] ?? [], documents)); }
+        catch (error) { setEditingUnit(saved); throw new Error(`A unidade foi salva, mas os documentos não foram atualizados: ${error instanceof Error ? error.message : 'falha não identificada'}`); }
+      }
       setForm(null); setEditingUnit(null);
       notify(editing ? "Unidade atualizada com sucesso." : "Unidade criada com sucesso.", saved.id);
       return;
@@ -971,7 +985,10 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
         setContractRecords((records) => records.map((record) => record.tenant === editing.name ? { ...record, tenant: saved.name } : record));
         setChargeRecords((records) => records.map((record) => record.tenant === editing.name ? { ...record, tenant: saved.name } : record));
       }
-      persistOwnerDocuments(saved.id, documents);
+      if (documents && Array.isArray(documents)) {
+        try { replaceOwnerDocuments(saved.id, await registryService.syncLinkedDocuments('locatario', saved.databaseId, documentsByOwner[saved.id] ?? [], documents)); }
+        catch (error) { setEditingTenant(saved); throw new Error(`O locatário foi salvo, mas os documentos não foram atualizados: ${error instanceof Error ? error.message : 'falha não identificada'}`); }
+      }
       setForm(null); setEditingTenant(null);
       notify(editing ? "Locatário atualizado com sucesso." : "Locatário criado com sucesso.", saved.id);
       return;
@@ -1110,8 +1127,8 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
           {activeModule === "Módulo 1" && page === "Cobranças" && <ChargesPage charges={filteredCharges} summaryCharges={chargesInScope} negotiations={negotiationsByCharge} total={chargeRecords.length} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} statusFilter={statusFilter} setStatusFilter={setStatusFilter} onOpen={setSelectedCharge} onNew={() => { setChargeSourceContract(null); setForm("charge"); }} onReport={() => setReportOpen(true)} />}
           {activeModule === "Módulo 1" && page === "Carteiras" && <PortfoliosPage portfolios={portfolioRecords} properties={propertyRecords} units={unitRecords} search={search} setSearch={setSearch} onNew={() => { setEditingPortfolio(null); setForm("portfolio"); }} onEdit={(portfolio) => { setEditingPortfolio(portfolio); setForm("portfolio"); }} onViewProperties={(portfolio) => { changePage("Imóveis"); setPortfolioFilter(portfolio.name); }} />}
           {activeModule === "Módulo 1" && page === "Imóveis" && <PropertiesPage properties={propertyRecords} units={unitRecords} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} onNew={() => { setEditingProperty(null); setForm("property"); }} onOpen={(property) => { void openRegistryRecord({ kind: "property", record: property }); }} />}
-          {activeModule === "Módulo 1" && page === "Unidades" && <UnitsPage units={unitRecords} properties={propertyRecords} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} onNew={() => { setEditingUnit(null); setForm("unit"); }} onOpen={(unit) => setRegistryDetail({ kind: "unit", record: unit })} onEdit={(unit) => { setEditingUnit(unit); setForm("unit"); }} />}
-          {activeModule === "Módulo 1" && page === "Locatários" && <TenantsPage tenants={tenantRecords} agencies={agencyRecords} contracts={contractRecords} charges={chargeRecords} search={search} setSearch={setSearch} onNew={() => { setEditingTenant(null); setForm("tenant"); }} onNewAgency={() => setAgencyModalOpen(true)} onOpen={(tenant) => setRegistryDetail({ kind: "tenant", record: tenant })} onEdit={(tenant) => { setEditingTenant(tenant); setForm("tenant"); }} />}
+          {activeModule === "Módulo 1" && page === "Unidades" && <UnitsPage units={unitRecords} properties={propertyRecords} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} onNew={() => { setEditingUnit(null); setForm("unit"); }} onOpen={(unit) => { void openRegistryRecord({ kind: "unit", record: unit }); }} onEdit={(unit) => { void beginRegistryEdit({ kind: "unit", record: unit }); }} />}
+          {activeModule === "Módulo 1" && page === "Locatários" && <TenantsPage tenants={tenantRecords} agencies={agencyRecords} contracts={contractRecords} charges={chargeRecords} search={search} setSearch={setSearch} onNew={() => { setEditingTenant(null); setForm("tenant"); }} onNewAgency={() => setAgencyModalOpen(true)} onOpen={(tenant) => { void openRegistryRecord({ kind: "tenant", record: tenant }); }} onEdit={(tenant) => { void beginRegistryEdit({ kind: "tenant", record: tenant }); }} />}
           {activeModule === "Módulo 1" && page === "Contratos" && <ContractsPage contracts={contractRecords} charges={chargeRecords} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} onNew={() => setForm("contract")} onOpen={setSelectedContract} />}
           {activeModule === "Módulo 1" && page === "Despesas" && <ExpensesPage rows={filteredExpenses} total={expenseRecords.length} categories={Array.from(new Set(expenseRecords.map((expense) => expense.category)))} search={search} setSearch={setSearch} statusFilter={statusFilter} setStatusFilter={setStatusFilter} categoryFilter={categoryFilter} setCategoryFilter={setCategoryFilter} onOpen={setSelectedExpense} onNew={() => setForm("expense")} />}
         </div></PortfolioOptionsContext.Provider></FilterStateContext.Provider>}
