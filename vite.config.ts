@@ -1,11 +1,18 @@
+import { existsSync, readFileSync } from "node:fs";
 import vinext from "vinext";
 import { defineConfig, loadEnv } from "vite";
-import hostingConfig from "./.openai/hosting.json";
 import { sites } from "./build/sites-vite-plugin";
 
 const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
   "00000000-0000-4000-8000-000000000000";
 
+// The hosting manifest belongs to the optional Sites deployment integration and
+// is deliberately excluded from the client delivery ZIP. A normal local build
+// must therefore remain valid without it.
+const hostingManifestPath = new URL("./.openai/hosting.json", import.meta.url);
+const hostingConfig: { d1?: string; r2?: string } = existsSync(hostingManifestPath)
+  ? JSON.parse(readFileSync(hostingManifestPath, "utf8"))
+  : {};
 const { d1, r2 } = hostingConfig;
 
 // macOS Seatbelt blocks FSEvents, so Codex previews need polling for HMR.
