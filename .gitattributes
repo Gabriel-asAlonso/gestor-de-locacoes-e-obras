@@ -19,6 +19,7 @@
 /CONTRATO-DA-API-PARA-VALIDACAO.md export-ignore
 /IMPLEMENTACAO-*.md export-ignore
 /INTEGRACAO-MODULOS.md export-ignore
+/migracao/README.md export-ignore
 /scripts/seed-test-data.mjs export-ignore
 /scripts/seed-test-data-full.mjs export-ignore
 
