@@ -139,7 +139,15 @@ const breadcrumbTrail = (module: AppModule, page: Page) =>
 type FormKind = "portfolio" | "property" | "unit" | "tenant" | "contract" | "charge" | "expense" | null;
 type ContentState = "ready" | "loading" | "error";
 type ToastMessage = { message: string; reference: string } | null;
-type FormDocuments = LocalDocument[] | CategorizedDocuments;
+type PendingLinkedUploads = {
+  contractFiles?: File[];
+  chargeFiles?: File[];
+  chargeItemFiles?: Record<number, File[]>;
+  expenseFiles?: File[];
+};
+type FormDocuments = LocalDocument[] | CategorizedDocuments | PendingLinkedUploads;
+const isCategorizedDocuments = (documents: FormDocuments): documents is CategorizedDocuments =>
+  !Array.isArray(documents) && 'property-contract' in documents;
 type WorkFormDraft = {
   interventionType: WorkInterventionType;
   title: string;
@@ -218,6 +226,7 @@ type ReceiptDraft = {
   reference: string;
   thirdPartyPayer: string;
   proofName: string;
+  proofFile?: File;
   note: string;
   allocations: ReceiptAllocation[];
 };
@@ -996,6 +1005,11 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     if (form === "contract") {
       const saved = await registryService.saveContract(data, propertyRecords, unitRecords, tenantRecords);
       setContractRecords((records) => [...records, saved]);
+      const uploads = documents && !Array.isArray(documents) && 'contractFiles' in documents ? documents.contractFiles ?? [] : [];
+      if (uploads.length) {
+        try { await Promise.all(uploads.map((file) => registryService.uploadLinkedDocument('contrato', saved.databaseId, file))); }
+        catch (error) { throw new Error(`O contrato foi salvo, mas o instrumento não pôde ser enviado: ${error instanceof Error ? error.message : 'falha não identificada'}`); }
+      }
       setForm(null);
       notify("Contrato criado e vinculado às unidades.", saved.id);
       return;
@@ -1003,6 +1017,16 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     if (form === "charge") {
       const bundle = await registryService.saveCharge(data, contractRecords);
       setChargeRecords((records) => [...records, bundle.charge]);
+      const uploads = documents && !Array.isArray(documents) && 'chargeItemFiles' in documents ? documents.chargeItemFiles ?? {} : {};
+      const chargeFiles = documents && !Array.isArray(documents) && 'chargeFiles' in documents ? documents.chargeFiles ?? [] : [];
+      try {
+        await Promise.all([...chargeFiles.map((file) => registryService.uploadLinkedDocument('cobranca', bundle.charge.databaseId, file)), ...Object.entries(uploads).flatMap(([itemIndex, files]) => {
+          const item = bundle.charge.items[Number(itemIndex)];
+          return item ? files.map((file) => registryService.uploadLinkedDocument('cobranca_item', item.databaseId, file, bundle.charge.databaseId)) : [];
+        })]);
+      } catch (error) {
+        throw new Error(`A cobrança foi salva, mas um documento de suporte não pôde ser enviado: ${error instanceof Error ? error.message : 'falha não identificada'}`);
+      }
       if (bundle.negotiation) setNegotiationsByCharge((current) => ({ ...current, [bundle.charge.id]: bundle.negotiation! }));
       setReceiptsByCharge((current) => ({ ...current, [bundle.charge.id]: bundle.receipts }));
       setForm(null); setChargeSourceContract(null);
@@ -1012,6 +1036,11 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     if (form === "expense") {
       const saved = await registryService.saveExpense(data, categoryRecords, supplierRecords);
       setExpenseRecords((records) => [saved, ...records]);
+      const uploads = documents && !Array.isArray(documents) && 'expenseFiles' in documents ? documents.expenseFiles ?? [] : [];
+      if (uploads.length) {
+        try { await Promise.all(uploads.map((file) => registryService.uploadLinkedDocument('despesa', saved.databaseId, file))); }
+        catch (error) { throw new Error(`A despesa foi salva, mas o anexo não pôde ser enviado: ${error instanceof Error ? error.message : 'falha não identificada'}`); }
+      }
       // O fornecedor pode ter sido criado agora; recarrega a lista para o datalist refletir.
       void registryService.listSuppliers().then(setSupplierRecords).catch((error) => reportClientError(error, 'FRONTEND_BACKGROUND_REFRESH_FAILED', { resource: 'suppliers' }));
       setForm(null);
@@ -1031,7 +1060,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
       const editing = editingProperty;
       const saved = await registryService.saveProperty(data, portfolioRecords, editing);
       setPropertyRecords((records) => editing ? records.map((record) => record.databaseId === saved.databaseId ? saved : record) : [...records, saved]);
-      if (documents && !Array.isArray(documents)) {
+      if (documents && isCategorizedDocuments(documents)) {
         const previousDocuments = categorizedDocumentsByOwner[saved.id] ?? createEmptyCategorizedDocuments();
         try {
           const persistedDocuments = await registryService.syncPropertyDocuments(saved.databaseId, previousDocuments, documents);
@@ -1053,11 +1082,15 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     setEditingTenant(null);
     setChargeSourceContract(null);
   };
-  const saveContractEdit = async (data: FormData) => {
+  const saveContractEdit = async (data: FormData, files: File[] = []) => {
     if (!editingContract) return;
     const saved = await registryService.updateContract(editingContract.databaseId, data);
     setContractRecords((records) => records.map((record) => record.databaseId === saved.databaseId ? saved : record));
     setSelectedContract((current) => current?.databaseId === saved.databaseId ? saved : current);
+    if (files.length) {
+      try { await Promise.all(files.map((file) => registryService.uploadLinkedDocument('contrato', saved.databaseId, file))); }
+      catch (error) { throw new Error(`O contrato foi atualizado, mas o novo instrumento não pôde ser enviado: ${error instanceof Error ? error.message : 'falha não identificada'}`); }
+    }
     setEditingContract(null);
     notify("Contrato atualizado com sucesso.", saved.id);
   };
@@ -3263,12 +3296,13 @@ const optionsWith = (options: string[], current?: string) => current && !options
  * issuance (DB triggers; changing them needs an amendment), so only the terms are offered here.
  * Optional selects start with an empty option so unknown imported values stay unknown.
  */
-function ContractEditModal({ contract, onClose, onSave }: { contract: Contract; onClose: () => void; onSave: (data: FormData) => Promise<void> }) {
+function ContractEditModal({ contract, onClose, onSave }: { contract: Contract; onClose: () => void; onSave: (data: FormData, files?: File[]) => Promise<void> }) {
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
   const [guaranteeType, setGuaranteeType] = useState(contract.guaranteeType ?? "");
   const [adjustmentIndex, setAdjustmentIndex] = useState(contract.adjustmentIndex ?? "");
   const [documentName, setDocumentName] = useState(contract.documentName ?? "");
+  const [documentFiles, setDocumentFiles] = useState<File[]>([]);
   const closeModal = () => { if (!saving) onClose(); };
   const { onFormChange, requestClose, discardDialog } = useDiscardGuard(closeModal, "As alterações deste contrato não serão salvas.");
   const withoutAdjustment = adjustmentIndex === "Sem reajuste";
@@ -3282,7 +3316,7 @@ function ContractEditModal({ contract, onClose, onSave }: { contract: Contract; 
     data.set("contractDocumentName", documentName);
     setFormError("");
     setSaving(true);
-    try { await onSave(data); }
+    try { await onSave(data, documentFiles); }
     catch (error) { setSaving(false); setFormError(error instanceof Error ? error.message : "Não foi possível salvar. Tente novamente."); }
   };
 
@@ -3317,7 +3351,7 @@ function ContractEditModal({ contract, onClose, onSave }: { contract: Contract; 
         <EntityFormSection index="04" title="Garantia e documento" description="Escolha “Sem garantia” quando o contrato não tiver garantia.">
           <label>Modalidade de garantia<select name="contractGuaranteeType" value={guaranteeType} onChange={(event) => setGuaranteeType(event.target.value)}><option value="">Não informada</option>{optionsWith(["Sem garantia", "Caução", "Fiador", "Seguro-fiança", "Título de capitalização", "Outra"], contract.guaranteeType).map((option) => <option key={option}>{option}</option>)}</select></label>
           {guaranteeType && guaranteeType !== "Sem garantia" && <label className="full-field">Detalhes da garantia<textarea name="contractGuaranteeDetails" rows={3} defaultValue={contract.guaranteeDetails ?? ""} placeholder="Valor, garantidor, validade ou referência da apólice" /></label>}
-          <FileField className="full-field" label="Contrato assinado" optional hint="Informar o documento indica que as condições foram conferidas com o instrumento assinado." accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" value={documentName ? [documentName] : []} onChange={(names) => setDocumentName(names[0] ?? "")} />
+          <FileField className="full-field" label="Contrato assinado" optional hint="Informar o documento indica que as condições foram conferidas com o instrumento assinado." accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" value={documentName ? [documentName] : []} onChange={(names) => setDocumentName(names[0] ?? "")} onFilesChange={setDocumentFiles} />
           <label className="full-field">Observações internas<textarea name="contractNotes" rows={3} defaultValue={contract.notes ?? ""} /></label>
         </EntityFormSection>
       </div>
@@ -3448,6 +3482,7 @@ function NegotiationModal({ charge, negotiation, onClose, onSave }: { charge: Ch
   const [contactName, setContactName] = useState(negotiation?.contactName ?? "");
   const [contactChannel, setContactChannel] = useState(negotiation?.contactChannel ?? "WhatsApp");
   const [agreementDocumentName, setAgreementDocumentName] = useState(negotiation?.agreementDocumentName ?? "");
+  const [agreementDocumentFiles, setAgreementDocumentFiles] = useState<File[]>([]);
   const [notes, setNotes] = useState(negotiation?.notes ?? "");
   const [formError, setFormError] = useState("");
   const [step, setStep] = useState(1);
@@ -3518,6 +3553,7 @@ function NegotiationModal({ charge, negotiation, onClose, onSave }: { charge: Ch
       contactChannel,
       surchargeBreakdown: { fine: Number(fine || 0), interest: Number(interest || 0), correction: Number(correction || 0) },
       agreementDocumentName,
+      agreementDocumentFile: agreementDocumentFiles[0],
       notes: notes.trim(),
       createdAt: negotiation?.createdAt ?? DEMO_DATE_ISO,
       updatedAt: DEMO_DATE_ISO,
@@ -3542,7 +3578,7 @@ function NegotiationModal({ charge, negotiation, onClose, onSave }: { charge: Ch
       <label>Motivo da negociação<select value={reason} onChange={(event) => { setReason(event.target.value); clearError(); }} required><option value="" disabled>Selecione o motivo</option><option>Atraso temporário</option><option>Readequação de fluxo</option><option>Contestação parcial</option><option>Acordo comercial</option><option>Outro</option></select></label>
       {reason === "Outro" && <label className="full-field">Descrição do motivo<input value={otherReason} onChange={(event) => { setOtherReason(event.target.value); clearError(); }} required /></label>}
     </div></section>
-    <section className="negotiation-section negotiation-step negotiation-step-3" hidden={step !== 3} aria-labelledby="negotiation-record-title"><div className="negotiation-section-heading"><span aria-hidden="true">03</span><div><h3 id="negotiation-record-title">Contato e formalização</h3><p>Registre com quem o acordo foi tratado e a evidência correspondente.</p></div></div><div className="negotiation-fields-grid"><label>Contato responsável<input value={contactName} onChange={(event) => setContactName(event.target.value)} placeholder="Nome da pessoa que aprovou" /></label><label>Canal do acordo<select value={contactChannel} onChange={(event) => setContactChannel(event.target.value)}><option>WhatsApp</option><option>E-mail</option><option>Telefone</option><option>Presencial</option><option>Portal</option></select></label><FileField className="full-field" label="Documento do acordo" optional hint="Termo, e-mail ou evidência do aceite." accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" value={agreementDocumentName ? [agreementDocumentName] : []} onChange={(names) => setAgreementDocumentName(names[0] ?? "")} /><label className="standalone-label negotiation-notes full-field">Observações<textarea rows={3} maxLength={500} placeholder="Registre condições adicionais ou o histórico do contato." value={notes} onChange={(event) => { setNotes(event.target.value); clearError(); }} /><small>{notes.length}/500 caracteres</small></label></div></section>
+    <section className="negotiation-section negotiation-step negotiation-step-3" hidden={step !== 3} aria-labelledby="negotiation-record-title"><div className="negotiation-section-heading"><span aria-hidden="true">03</span><div><h3 id="negotiation-record-title">Contato e formalização</h3><p>Registre com quem o acordo foi tratado e a evidência correspondente.</p></div></div><div className="negotiation-fields-grid"><label>Contato responsável<input value={contactName} onChange={(event) => setContactName(event.target.value)} placeholder="Nome da pessoa que aprovou" /></label><label>Canal do acordo<select value={contactChannel} onChange={(event) => setContactChannel(event.target.value)}><option>WhatsApp</option><option>E-mail</option><option>Telefone</option><option>Presencial</option><option>Portal</option></select></label><FileField className="full-field" label="Documento do acordo" optional hint="Termo, e-mail ou evidência do aceite." accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" value={agreementDocumentName ? [agreementDocumentName] : []} onChange={(names) => setAgreementDocumentName(names[0] ?? "")} onFilesChange={setAgreementDocumentFiles} /><label className="standalone-label negotiation-notes full-field">Observações<textarea rows={3} maxLength={500} placeholder="Registre condições adicionais ou o histórico do contato." value={notes} onChange={(event) => { setNotes(event.target.value); clearError(); }} /><small>{notes.length}/500 caracteres</small></label></div></section>
     {step === 4 && <section className="negotiation-preview" aria-labelledby="negotiation-preview-title"><div className="section-title"><h3 id="negotiation-preview-title">Resumo do acordo</h3><span>{schedule.length ? `${schedule.length} ${schedule.length === 1 ? "parcela" : "parcelas"}` : "Revise as condições"}</span></div><div className="negotiation-preview-values"><span>Saldo original<strong>{brl.format(originalBalance)}</strong></span><span>Desconto<strong className="negotiation-discount">− {brl.format(terms.discount)}</strong></span><span>Acréscimos<strong>+ {brl.format(terms.surcharge)}</strong></span><span>Total acordado<strong>{brl.format(totals.negotiatedTotal)}</strong></span><span>Entrada prevista<strong>{brl.format(terms.downPayment)}</strong></span><span>Saldo parcelado<strong>{brl.format(totals.financedAmount)}</strong></span></div>{schedule.length > 0 && <div className="negotiation-schedule"><div className="negotiation-schedule-heading"><span>Calendário previsto</span><strong>{terms.installmentCount}× a partir de {brl.format(firstInstallment)}</strong></div><ol>{schedule.map((installment) => <li key={installment.number}><span>{String(installment.number).padStart(2, "0")}</span><strong>{formatExpenseDate(installment.dueDate)}</strong><b>{brl.format(installment.amount)}</b></li>)}</ol></div>}<div className="negotiation-preview-meta"><span>Motivo: {reason || "não informado"}{reason === "Outro" && otherReason.trim() ? ` — ${otherReason.trim()}` : ""}</span><span>Pagamento: {paymentMethod}{contactName.trim() ? ` · ${contactName.trim()}` : ""}</span></div></section>}
   </div><footer className="entity-form-footer portfolio-wizard-footer"><button type="button" className="secondary-button button-with-icon" onClick={step === 1 ? requestClose : () => setStep((current) => Math.max(1, current - 1))}>{step === 1 ? "Cancelar" : <><ArrowRight aria-hidden="true" style={{ transform: "rotate(180deg)" }} />Voltar</>}</button><button className="primary-button button-with-icon" disabled={step === 4 && Boolean(termsError)} title={step === 4 && termsError ? termsError : undefined}>{step === 4 ? <><CircleCheck aria-hidden="true" />{negotiation ? "Salvar nova versão" : "Confirmar negociação"}</> : <>Continuar<ArrowRight aria-hidden="true" /></>}</button></footer></form>
     {discardDialog}
@@ -3563,6 +3599,7 @@ function ReceiptModal({ charge, onClose, onSave }: { charge: Charge; onClose: ()
   const [interest, setInterest] = useState("");
   const [thirdPartyPayer, setThirdPartyPayer] = useState("");
   const [proofName, setProofName] = useState("");
+  const [proofFiles, setProofFiles] = useState<File[]>([]);
   const [note, setNote] = useState("");
   const [step, setStep] = useState<1 | 2>(1);
   const stepDescriptions = [
@@ -3631,6 +3668,7 @@ function ReceiptModal({ charge, onClose, onSave }: { charge: Charge; onClose: ()
       reference,
       thirdPartyPayer,
       proofName,
+      proofFile: proofFiles[0],
       note,
       allocations: allocations.map((amount, index) => ({ itemIndex: pendingItems[index].itemIndex, amount })).filter((allocation) => allocation.amount > 0),
     });
@@ -3640,7 +3678,7 @@ function ReceiptModal({ charge, onClose, onSave }: { charge: Charge; onClose: ()
     {step === 1 && <>
     <section className="receipt-form-section"><div className="section-title"><h3>Dados do recebimento</h3><span>Informações para conciliação e auditoria</span></div><div className="form-grid"><label>Data do recebimento<input type="date" value={receiptDate} onChange={(event) => setReceiptDate(event.target.value)} required /></label><label>Data do crédito<input type="date" value={creditDate} onChange={(event) => setCreditDate(event.target.value)} required /></label><label>Valor recebido<input type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="0,00" value={receivedAmount} onChange={(event) => changeReceivedAmount(event.target.value)} required autoFocus /></label><label>Forma de pagamento<select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)} required>{PAYMENT_METHOD_OPTIONS.map((method) => <option key={method}>{method}</option>)}</select></label><label>Conta financeira<select value={financialAccount} onChange={(event) => setFinancialAccount(event.target.value)} required>{FINANCIAL_ACCOUNT_OPTIONS.map((account) => <option key={account}>{account}</option>)}</select></label><label>Identificador / referência<input value={reference} placeholder="NSU, E2E do Pix ou código bancário" onChange={(event) => setReference(event.target.value)} /></label></div></section>
     <section className="receipt-form-section"><div className="section-title"><h3>Ajustes</h3><span>O valor liquidado será distribuído nos itens</span></div><div className="form-grid"><label>Desconto concedido<input type="number" min="0" step="0.01" value={discount} placeholder="0,00" onChange={(event) => changeAdjustment("discount", event.target.value)} /></label><label>Juros / acréscimo<input type="number" min="0" step="0.01" value={interest} placeholder="0,00" onChange={(event) => changeAdjustment("interest", event.target.value)} /></label></div><div className="receipt-adjustment-total"><span>Valor liquidado na cobrança</span><strong>{brl.format(Number.isFinite(principalToSettle) ? Math.max(0, principalToSettle) : 0)}</strong></div></section>
-    <section className="receipt-form-section"><div className="section-title"><h3>Comprovação e observações</h3><span>Campos complementares</span></div><div className="form-grid"><label>Pagador diferente do locatário<input value={thirdPartyPayer} placeholder="Nome ou documento, se aplicável" onChange={(event) => setThirdPartyPayer(event.target.value)} /></label><FileField label="Comprovante" optional accept=".pdf,.jpg,.jpeg,.png" value={proofName ? [proofName] : []} onChange={(names) => setProofName(names[0] ?? "")} /><label className="full-field">Observação<textarea placeholder="Ex.: pagamento parcial, complemento..." rows={3} value={note} onChange={(event) => setNote(event.target.value)} /></label></div></section>
+    <section className="receipt-form-section"><div className="section-title"><h3>Comprovação e observações</h3><span>Campos complementares</span></div><div className="form-grid"><label>Pagador diferente do locatário<input value={thirdPartyPayer} placeholder="Nome ou documento, se aplicável" onChange={(event) => setThirdPartyPayer(event.target.value)} /></label><FileField label="Comprovante" optional accept=".pdf,.jpg,.jpeg,.png" value={proofName ? [proofName] : []} onChange={(names) => setProofName(names[0] ?? "")} onFilesChange={setProofFiles} /><label className="full-field">Observação<textarea placeholder="Ex.: pagamento parcial, complemento..." rows={3} value={note} onChange={(event) => setNote(event.target.value)} /></label></div></section>
     </>}
     {step === 2 && <>
     <section className="allocation-block"><div className="section-title"><h3>Revisão da distribuição</h3><span>Ajuste quanto cada item recebe · {brl.format(principalToSettle)} a liquidar</span></div>{pendingItems.map(({ item }, index) => <label className="allocation-row" key={`${item.name}-${index}`}><span><strong>{item.name}</strong><small>Saldo {brl.format(item.amount - item.received)}</small></span><input aria-label={`Valor para ${item.name}`} type="number" min="0" step="0.01" max={item.amount - item.received} placeholder="0,00" value={allocations[index] || ""} onChange={(event) => setAllocations((values) => values.map((value, position) => position === index ? Number(event.target.value) : value))} /></label>)}<div className="allocation-total"><span>Total distribuído</span><strong>{brl.format(allocationTotal)}</strong></div></section>
@@ -3703,6 +3741,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
   const [contractAdjustmentIndex, setContractAdjustmentIndex] = useState("IPCA");
   const [contractGuaranteeType, setContractGuaranteeType] = useState("Sem garantia");
   const [contractDocumentName, setContractDocumentName] = useState("");
+  const [contractDocumentFiles, setContractDocumentFiles] = useState<File[]>([]);
   const [contractRules, setContractRules] = useState<ContractChargeRule[]>([
     { name: "Aluguel", responsibility: "Locatário", calculation: "Valor fixo", amount: 0, dueRule: "Mesmo dia do aluguel", recurrence: "Mensal", proofRequired: false },
     { name: "IPTU", responsibility: "Locatário", calculation: "Valor variável", amount: 0, dueRule: "Mesmo dia do aluguel", recurrence: "Mensal", proofRequired: true },
@@ -3713,6 +3752,9 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
   const [chargeContractId, setChargeContractId] = useState(initialChargeContract?.id ?? "");
   const [chargeCompetence, setChargeCompetence] = useState(defaultChargeCompetence);
   const [chargeItems, setChargeItems] = useState<ChargeDraftItem[]>(() => initialChargeContract ? buildChargeItemsFromContract(initialChargeContract, defaultChargeCompetence) : []);
+  const [chargeDocumentNames, setChargeDocumentNames] = useState<string[]>([]);
+  const [chargeDocumentFiles, setChargeDocumentFiles] = useState<File[]>([]);
+  const [chargeItemFiles, setChargeItemFiles] = useState<Record<number, File[]>>({});
   const [chargeItemsDirty, setChargeItemsDirty] = useState(false);
   const [chargeInclusionType, setChargeInclusionType] = useState("Normal");
   const [expenseStep, setExpenseStep] = useState(1);
@@ -3721,6 +3763,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
   const [expenseEntryType, setExpenseEntryType] = useState("Única");
   const [expenseAlreadyPaid, setExpenseAlreadyPaid] = useState(false);
   const [expenseAttachmentName, setExpenseAttachmentName] = useState("");
+  const [expenseAttachmentFiles, setExpenseAttachmentFiles] = useState<File[]>([]);
   const [documents, setDocuments] = useState<LocalDocument[]>(initialDocuments);
   const [categorizedDocuments, setCategorizedDocuments] = useState<CategorizedDocuments>(initialCategorizedDocuments);
   const initialDocumentIds = useRef(new Set([...initialDocuments, ...flattenCategorizedDocuments(initialCategorizedDocuments)].map((document) => document.id)));
@@ -3788,6 +3831,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
     guardChargeItemsReplacement("contrato", () => {
       setChargeContractId(nextContractId);
       setChargeItems(buildChargeItemsFromContract(nextContract, chargeCompetence));
+      setChargeItemFiles({});
       setChargeItemsDirty(false);
     });
   };
@@ -3797,6 +3841,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
     guardChargeItemsReplacement("competência", () => {
       setChargeCompetence(nextCompetence);
       if (selectedContract) setChargeItems(buildChargeItemsFromContract(selectedContract, nextCompetence));
+      setChargeItemFiles({});
       setChargeItemsDirty(false);
     });
   };
@@ -4076,7 +4121,8 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
     setSaving(true);
     window.setTimeout(async () => {
       try {
-        await onSave(data, supportsDocumentTopics ? categorizedDocuments : supportsDocuments ? documents : undefined);
+        const linkedUploads: PendingLinkedUploads | undefined = kind === 'contract' ? { contractFiles: contractDocumentFiles } : kind === 'charge' ? { chargeFiles: chargeDocumentFiles, chargeItemFiles } : kind === 'expense' ? { expenseFiles: expenseAttachmentFiles } : undefined;
+        await onSave(data, supportsDocumentTopics ? categorizedDocuments : supportsDocuments ? documents : linkedUploads);
       } catch (error) {
         setSaving(false);
         setFormError(error instanceof Error ? error.message : "Não foi possível salvar. Tente novamente.");
@@ -4218,7 +4264,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
         <label>Tipo de documento<span className="portfolio-input-control"><select name="expenseDocumentType"><option value="">Não informado</option>{DOCUMENT_TYPE_OPTIONS.map((type) => <option key={type}>{type}</option>)}</select><FileSignature aria-hidden="true" /></span></label>
         <label>Número do documento<span className="portfolio-input-control"><input name="expenseDocumentNumber" placeholder="Ex.: NF-e 4521" /><KeyRound aria-hidden="true" /></span></label>
         <label>Data de emissão<input name="expenseIssueDate" type="date" /></label>
-        <FileField label="Anexo" optional hint="Nota, guia, boleto ou contrato relacionado." accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx" value={expenseAttachmentName ? [expenseAttachmentName] : []} onChange={(names) => setExpenseAttachmentName(names[0] ?? "")} /><input type="hidden" name="expenseAttachmentName" value={expenseAttachmentName} />
+        <FileField label="Anexo" optional hint="Nota, guia, boleto ou contrato relacionado." accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx" value={expenseAttachmentName ? [expenseAttachmentName] : []} onChange={(names) => setExpenseAttachmentName(names[0] ?? "")} onFilesChange={setExpenseAttachmentFiles} /><input type="hidden" name="expenseAttachmentName" value={expenseAttachmentName} />
         <label className="full-field check-inline"><input name="expenseAlreadyPaid" type="checkbox" checked={expenseAlreadyPaid} onChange={(event) => setExpenseAlreadyPaid(event.target.checked)} />Esta despesa já foi paga</label>
         {expenseAlreadyPaid && <><label>Data do pagamento<input name="expensePaidDate" type="date" defaultValue={DEMO_DATE_ISO} required /></label><label>Forma de pagamento<span className="portfolio-input-control"><select name="expensePaymentMethod" required>{PAYMENT_METHOD_OPTIONS.map((method) => <option key={method}>{method}</option>)}</select><WalletCards aria-hidden="true" /></span></label><label>Conta financeira<span className="portfolio-input-control"><select name="expenseFinancialAccount" required>{FINANCIAL_ACCOUNT_OPTIONS.map((account) => <option key={account}>{account}</option>)}</select><Landmark aria-hidden="true" /></span></label></>}
         <label className="full-field">Observações<span className="portfolio-input-control"><textarea name="expenseNotes" rows={3} /><ClipboardList aria-hidden="true" /></span></label>
@@ -4267,7 +4313,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
       <EntityFormSection index="04" title="Garantia e documento" description="Detalhe a garantia quando houver e anexe o instrumento contratual." className="contract-step contract-step-4" hidden={contractStep !== 4} hideHeader>
         <label>Modalidade de garantia<span className="portfolio-input-control"><select name="contractGuaranteeType" value={contractGuaranteeType} onChange={(event) => setContractGuaranteeType(event.target.value)}><option>Sem garantia</option><option>Caução</option><option>Fiador</option><option>Seguro-fiança</option><option>Título de capitalização</option><option>Outra</option></select><Landmark aria-hidden="true" /></span></label>
         {contractGuaranteeType !== "Sem garantia" && <label className="full-field">Detalhes da garantia<span className="portfolio-input-control"><textarea name="contractGuaranteeDetails" rows={3} placeholder="Valor, garantidor, validade ou referência da apólice" required /><ClipboardList aria-hidden="true" /></span></label>}
-        <FileField className="full-field" label="Contrato assinado" optional hint="PDF ou imagem do instrumento contratual." accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" value={contractDocumentName ? [contractDocumentName] : []} onChange={(names) => setContractDocumentName(names[0] ?? "")} />
+        <FileField className="full-field" label="Contrato assinado" optional hint="PDF ou imagem do instrumento contratual." accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" value={contractDocumentName ? [contractDocumentName] : []} onChange={(names) => setContractDocumentName(names[0] ?? "")} onFilesChange={setContractDocumentFiles} />
         <label className="full-field">Observações internas<span className="portfolio-input-control"><textarea name="contractNotes" rows={3} /><ClipboardList aria-hidden="true" /></span></label>
       </EntityFormSection>
       {contractStep === 5 && <section className="portfolio-review-screen full-field" aria-labelledby="contract-review-title"><header><p className="eyebrow">Validação dos dados</p><h3 id="contract-review-title">Confira o contrato antes de criar</h3><p>Revise as informações e volte a qualquer etapa para corrigir o que for necessário.</p></header><div className="portfolio-review-grid"><div><div><span>Vínculos</span><strong>{contractReviewTenant ? contractReviewTenant.name : "Locatário não selecionado"}</strong><small>{contractReviewValue(contractReview.contractPortfolio)} · {contractReviewValue(contractReview.contractProperty)}</small><small>{selectedUnits.length} unidade{selectedUnits.length === 1 ? "" : "s"}: {contractReviewUnitNames || "nenhuma"}</small><small>Finalidade: {contractReviewValue(contractReview.contractPurpose)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setContractStep(1)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Vigência e valores</span><strong>{contractReviewValue(contractReview.contractStart, "—")} → {contractReviewValue(contractReview.contractEnd, "—")}</strong><small>Aluguel base: {contractReview.contractRent?.trim() ? brl.format(Number(contractReview.contractRent)) : "Não informado"}</small><small>Vencimento dia {contractReviewValue(contractReview.contractDueDay)} · {contractReviewValue(contractReview.contractPaymentReference)}</small><small>Forma: {contractReviewValue(contractReview.contractPaymentMethod)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setContractStep(2)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Reajuste e composição</span><strong>{contractReview.contractAdjustmentIndex === "Sem reajuste" ? "Sem reajuste" : `${contractReviewValue(contractReview.contractAdjustmentIndex)} · a cada ${contractReviewValue(contractReview.contractAdjustmentPeriod, "—")} meses`}</strong><small>Multa {contractReviewValue(contractReview.contractLateFee, "0")}% · Juros {contractReviewValue(contractReview.contractMonthlyInterest, "0")}%/mês</small><small>{contractRules.length} {contractRules.length === 1 ? "item" : "itens"} na composição financeira</small></div><button type="button" className="portfolio-review-edit" onClick={() => setContractStep(3)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Garantia e documento</span><strong>{contractGuaranteeType}</strong><small>Contrato assinado: {contractDocumentName || "não anexado"}</small><small>Observações: {contractReviewValue(contractReview.contractNotes, "Não informadas")}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setContractStep(4)}><PencilLine aria-hidden="true" />Editar</button></div></div></section>}
@@ -4290,11 +4336,12 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
             <label className="charge-item-reference">Referência<input value={item.reference ?? ""} placeholder="Ex.: Parcela 08/12" onChange={(event) => { setChargeItems((items) => items.map((value, position) => position === index ? { ...value, reference: event.target.value } : value)); setChargeItemsDirty(true); }} /></label>
             <label>Vencimento<input type="date" value={item.due} onChange={(event) => { setChargeItems((items) => items.map((value, position) => position === index ? { ...value, due: event.target.value } : value)); setChargeItemsDirty(true); }} aria-invalid={!/^\d{4}-\d{2}-\d{2}$/.test(item.due) ? "true" : undefined} required /></label>
             <label>Valor<input type="number" min="0.01" step="0.01" value={item.amount} onChange={(event) => { setChargeItems((items) => items.map((value, position) => position === index ? { ...value, amount: Number(event.target.value) } : value)); setChargeItemsDirty(true); }} aria-invalid={!Number.isFinite(item.amount) || item.amount <= 0 ? "true" : undefined} required /></label>
-            <FileField className="charge-item-proof" label="Documento de suporte" optional hint="Para itens variáveis." accept=".pdf,.jpg,.jpeg,.png" value={item.supportDocumentName ? [item.supportDocumentName] : []} onChange={(names) => { const supportDocumentName = names[0] ?? ""; setChargeItems((items) => items.map((value, position) => position === index ? { ...value, supportDocumentName } : value)); setChargeItemsDirty(true); }} />
-            <button type="button" className="remove-button" onClick={() => { setChargeItems((items) => items.filter((_, position) => position !== index)); setChargeItemsDirty(true); }}>Remover</button>
+            <FileField className="charge-item-proof" label="Documento de suporte" optional hint="Para itens variáveis." accept=".pdf,.jpg,.jpeg,.png" value={item.supportDocumentName ? [item.supportDocumentName] : []} onChange={(names) => { const supportDocumentName = names[0] ?? ""; setChargeItems((items) => items.map((value, position) => position === index ? { ...value, supportDocumentName } : value)); setChargeItemsDirty(true); }} onFilesChange={(files) => setChargeItemFiles((current) => ({ ...current, [index]: files }))} />
+            <button type="button" className="remove-button" onClick={() => { setChargeItems((items) => items.filter((_, position) => position !== index)); setChargeItemFiles((current) => Object.fromEntries(Object.entries(current).filter(([position]) => Number(position) !== index).map(([position, files]) => [Number(position) > index ? Number(position) - 1 : Number(position), files]))); setChargeItemsDirty(true); }}>Remover</button>
           </div>)}
           <div className="builder-total"><span>Total previsto</span><strong>{brl.format(chargeReviewTotal)}</strong></div>
         </div>
+        <FileField className="full-field" multiple label="Anexos gerais da cobrança" optional hint="Boleto, memória de cálculo ou outros documentos aplicáveis à cobrança." accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx" value={chargeDocumentNames} onChange={setChargeDocumentNames} onFilesChange={setChargeDocumentFiles} />
         <p className="form-help full-field">Os vencimentos podem ficar fora do mês de competência quando a regra contratual exigir, como no pagamento em mês vencido.</p>
       </EntityFormSection>
       {chargeStep === 3 && <section className="portfolio-review-screen full-field" aria-labelledby="charge-review-title"><header><p className="eyebrow">Validação dos dados</p><h3 id="charge-review-title">Confira a cobrança antes de incluir</h3><p>Revise as informações e volte a qualquer etapa para corrigir o que for necessário.</p></header><div className="portfolio-review-grid"><div><div><span>Contrato e competência</span><strong>{selectedChargeContract ? `${selectedChargeContract.id} · ${selectedChargeContract.tenant}` : "Contrato não selecionado"}</strong><small>Competência {chargeCompetenceLabel || "—"}</small><small>{chargeInclusionType} · {chargeReviewValue(chargeReview.chargePaymentMethod)}</small>{chargeInclusionType !== "Normal" && <small>Motivo: {chargeReviewValue(chargeReview.chargeNotes, "Não informado")}</small>}</div><button type="button" className="portfolio-review-edit" onClick={() => setChargeStep(1)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Composição</span><strong>{brl.format(chargeReviewTotal)}</strong><small>{chargeItems.length} {chargeItems.length === 1 ? "item" : "itens"}</small>{chargeItems.map((item, index) => <small key={index}>{item.name || "Item sem descrição"} · {brl.format(Number.isFinite(item.amount) ? item.amount : 0)} · vence {item.due || "—"}</small>)}</div><button type="button" className="portfolio-review-edit" onClick={() => setChargeStep(2)}><PencilLine aria-hidden="true" />Editar</button></div></div></section>}

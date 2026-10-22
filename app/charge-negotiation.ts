@@ -28,6 +28,7 @@ export type ChargeNegotiation = NegotiationTerms & {
   contactChannel?: string;
   surchargeBreakdown?: { fine: number; interest: number; correction: number };
   agreementDocumentName?: string;
+  agreementDocumentFile?: File;
   notes: string;
   createdAt: string;
   updatedAt: string;

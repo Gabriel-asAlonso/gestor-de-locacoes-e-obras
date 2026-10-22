@@ -809,7 +809,7 @@ export const registryService = {
   async saveCharge(data: FormData, contracts: ContractRecord[]): Promise<ChargeBundle> {
     return chargeBundle(await apiClient.request<ChargeDto>('/cobrancas', { method: 'POST', body: JSON.stringify(chargePayload(data, contracts)) }));
   },
-  async saveReceipt(charge: ChargeRecord, receipt: { amount: number; receiptDate: string; creditDate: string; discount: number; interest: number; paymentMethod: string; financialAccount: string; reference: string; thirdPartyPayer: string; proofName: string; note: string; allocations: Array<{ itemIndex: number; amount: number }> }): Promise<ChargeBundle> {
+  async saveReceipt(charge: ChargeRecord, receipt: { amount: number; receiptDate: string; creditDate: string; discount: number; interest: number; paymentMethod: string; financialAccount: string; reference: string; thirdPartyPayer: string; proofName: string; proofFile?: File; note: string; allocations: Array<{ itemIndex: number; amount: number }> }): Promise<ChargeBundle> {
     // Com acordo vigente o dinheiro liquida as parcelas (por vencimento); sem acordo, os itens da cobrança (D07).
     const alocacoes = charge.openParcels?.length
       ? (() => {
@@ -826,7 +826,7 @@ export const registryService = {
           .map((allocation) => ({ cobrancaItemId: charge.items[allocation.itemIndex]!.databaseId, valor: allocation.amount.toFixed(2) }));
     if (!alocacoes.length) throw new Error('Distribua o recebimento entre os itens da cobrança.');
     const valorCents = alocacoes.reduce((sum, allocation) => sum + toCents(Number(allocation.valor)), 0);
-    await apiClient.request<ReceiptDto>('/recebimentos', { method: 'POST', body: JSON.stringify({
+    const saved = await apiClient.request<ReceiptDto>('/recebimentos', { method: 'POST', body: JSON.stringify({
       cobrancaId: charge.databaseId, dataRecebimento: receipt.receiptDate, valor: (valorCents / 100).toFixed(2),
       dataCredito: receipt.creditDate || null, valorRecebido: receipt.amount.toFixed(2), desconto: receipt.discount.toFixed(2),
       acrescimo: receipt.interest.toFixed(2), formaPagamento: paymentToEnum(receipt.paymentMethod),
@@ -834,9 +834,10 @@ export const registryService = {
       pagadorDescricao: receipt.thirdPartyPayer || null, comprovanteNome: receipt.proofName || null,
       observacoes: receipt.note || null, alocacoes,
     }) });
+    if (receipt.proofFile) await this.uploadLinkedDocument('recebimento', saved.id, receipt.proofFile);
     return fetchChargeBundle(charge.databaseId);
   },
-  async saveNegotiation(charge: ChargeRecord, negotiation: { discount: number; surcharge: number; downPayment: number; downPaymentDueDate?: string; installmentCount: number; firstDueDate: string; reason: string; otherReason?: string; paymentMethod: string; contactName?: string; contactChannel?: string; surchargeBreakdown?: { fine: number; interest: number; correction: number }; agreementDocumentName?: string; notes: string }, existingDatabaseId?: string): Promise<ChargeBundle> {
+  async saveNegotiation(charge: ChargeRecord, negotiation: { discount: number; surcharge: number; downPayment: number; downPaymentDueDate?: string; installmentCount: number; firstDueDate: string; reason: string; otherReason?: string; paymentMethod: string; contactName?: string; contactChannel?: string; surchargeBreakdown?: { fine: number; interest: number; correction: number }; agreementDocumentName?: string; agreementDocumentFile?: File; notes: string }, existingDatabaseId?: string): Promise<ChargeBundle> {
     const body = {
       desconto: negotiation.discount.toFixed(2), acrescimo: negotiation.surcharge.toFixed(2), entradaPrevista: negotiation.downPayment.toFixed(2),
       entradaVencimento: negotiation.downPayment > 0 ? (negotiation.downPaymentDueDate || null) : null,
@@ -850,8 +851,10 @@ export const registryService = {
       contatoNome: negotiation.contactName?.trim() || null, contatoCanal: negotiation.contactChannel || null,
       documentoNome: negotiation.agreementDocumentName || null, observacoes: negotiation.notes?.trim() || null,
     };
-    if (existingDatabaseId) await apiClient.request<NegotiationDto>(`/negociacoes/${existingDatabaseId}/substituir`, { method: 'POST', body: JSON.stringify(body) });
-    else await apiClient.request<NegotiationDto>('/negociacoes', { method: 'POST', body: JSON.stringify({ cobrancaId: charge.databaseId, ...body }) });
+    const saved = existingDatabaseId
+      ? await apiClient.request<NegotiationDto>(`/negociacoes/${existingDatabaseId}/substituir`, { method: 'POST', body: JSON.stringify(body) })
+      : await apiClient.request<NegotiationDto>('/negociacoes', { method: 'POST', body: JSON.stringify({ cobrancaId: charge.databaseId, ...body }) });
+    if (negotiation.agreementDocumentFile) await this.uploadLinkedDocument('negociacao', saved.id, negotiation.agreementDocumentFile);
     return fetchChargeBundle(charge.databaseId);
   },
   async listSuppliers(search = ''): Promise<SupplierRecord[]> {
