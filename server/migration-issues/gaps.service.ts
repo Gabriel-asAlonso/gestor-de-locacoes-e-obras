@@ -1,9 +1,9 @@
 /**
- * Incomplete records ("cadastros incompletos"). Two sources are combined per record:
+ * Pre-import records with data to complete. Two non-blocking notice sources are combined per record:
  * - rules computed from the current data (placeholder text, zero area, expired contract...), which
  *   disappear by themselves once the user fills the field;
  * - open migration issues linked to the record (`entidade` + `registro_codigo`), resolved by hand.
- * Only entities the caller may read are evaluated.
+ * These notices never change or prevent use of a record. Only entities the caller may read are evaluated.
  */
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import { carteiras, contratos, imoveis, locatarios, migracao_pendencias, obras, profissionais, unidades } from '../../db/schema.ts';

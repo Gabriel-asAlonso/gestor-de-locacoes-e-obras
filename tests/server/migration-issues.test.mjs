@@ -44,6 +44,27 @@ test('importador: simulação não grava; aplicação cria tudo e repetir não d
   assert.equal(stored.encargos.length, 2);
 });
 
+test('importador: reimportação preserva complemento do cliente mesmo com sincronizar legado', async () => {
+  const preservation = {
+    lote: 'lote-preservacao',
+    carteiras: [{ chave: 'c', nome: 'Carteira Preservada', titularNome: 'Titular Preservado', titularDocumento: '31.222.333/0001-01' }],
+    imoveis: [{ chave: 'i', carteira: 'c', nome: 'Imóvel Preservado', endereco: 'Rua do lote, 10', tipo: 'outro' }],
+  };
+  const first = await importBatch(preservation, { apply: true, context: system });
+  const property = first.passos.find((step) => step.entidade === 'imovel');
+  const created = (await get(app, '/api/imoveis', auth)).body.data.find((row) => row.codigo === property.codigo);
+  const complement = await app.request(`/api/imoveis/${created.id}`, {
+    method: 'PATCH', headers: { ...auth, 'content-type': 'application/json' },
+    body: JSON.stringify({ endereco: 'Rua complementada pelo cliente, 20' }),
+  });
+  assert.equal(complement.status, 200);
+
+  const repeated = await importBatch({ ...preservation, imoveis: [{ ...preservation.imoveis[0], endereco: 'Rua antiga do lote, 99', sincronizar: true }] }, { apply: true, context: system });
+  assert.equal(repeated.passos.find((step) => step.entidade === 'imovel').acao, 'existente');
+  const stored = (await get(app, '/api/imoveis', auth)).body.data.find((row) => row.codigo === property.codigo);
+  assert.equal(stored.endereco, 'Rua complementada pelo cliente, 20');
+});
+
 test('importador: lote com referência inexistente é rejeitado antes de gravar', async () => {
   const broken = { ...batch, lote: 'lote-quebrado', contratos: [{ ...batch.contratos[0], locatario: 'inexistente' }], pendencias: [] };
   await assert.rejects(() => importBatch(broken, { apply: true, context: system }), /locatário "inexistente"/);
