@@ -43,22 +43,22 @@ Nesta entrega, todos os controles de arquivo abaixo devem persistir conteúdo re
 
 | Recurso | Escopo aprovado | Homologado |
 | --- | --- | --- |
-| Imóveis | múltiplos arquivos nos seis tópicos patrimoniais | [ ] |
-| Unidades | múltiplos anexos gerais | [ ] |
-| Locatários | múltiplos anexos gerais | [ ] |
-| Contratos | instrumento assinado, com substituição histórica | [ ] |
-| Cobranças | anexos gerais | [ ] |
-| Itens de cobrança | documento de suporte por item | [ ] |
-| Recebimentos | comprovante | [ ] |
-| Negociações | documento do acordo por versão | [ ] |
-| Despesas | anexo da obrigação | [ ] |
+| Imóveis | múltiplos arquivos nos seis tópicos patrimoniais | [x] |
+| Unidades | múltiplos anexos gerais | [x] |
+| Locatários | múltiplos anexos gerais | [x] |
+| Contratos | instrumento assinado, com substituição histórica | [x] |
+| Cobranças | anexos gerais | [x] |
+| Itens de cobrança | documento de suporte por item | [x] |
+| Recebimentos | comprovante | [x] |
+| Negociações | documento do acordo por versão | [x] |
+| Despesas | anexo da obrigação | [x] |
 
 Critérios obrigatórios para marcar cada linha:
 
-- [ ] Upload confirmado pela API e mantido após recarregar a página.
-- [ ] Download devolve os mesmos bytes e nome esperado.
-- [ ] Retirada é lógica e não apaga histórico financeiro/auditável.
-- [ ] Falha de vínculo não deixa arquivo órfão no storage.
-- [ ] Usuário sem permissão do recurso pai recebe `403` na listagem, upload, download e retirada.
-- [ ] Extensão, MIME, assinatura e limite de 10 MB são validados no servidor.
+- [x] Upload confirmado pela API e mantido após recarregar a página.
+- [x] Download devolve os mesmos bytes e nome esperado.
+- [x] Retirada é lógica e não apaga histórico financeiro/auditável.
+- [x] Falha de vínculo não deixa arquivo órfão no storage.
+- [x] Usuário sem permissão do recurso pai recebe `403` na listagem, upload, download e retirada.
+- [x] Extensão, MIME, assinatura e limite de 10 MB são validados no servidor.
 
