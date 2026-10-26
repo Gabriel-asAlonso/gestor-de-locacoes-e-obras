@@ -12,7 +12,7 @@ const provisional = {
   carteiras: [{ chave: 'c', nome: 'Titular a confirmar', titularNome: 'Titular não informado', titularDocumento: 'Não informado' }],
   imoveis: [{ chave: 'i', carteira: 'c', nome: 'Imóvel – Planilha', endereco: 'Endereço não informado', tipo: 'outro' }],
   unidades: [{ chave: 'u', imovel: 'i', nome: 'Sala 1', tipo: 'sala_comercial', areaPrivativa: '0' }],
-  locatarios: [{ chave: 'l', tipoPessoa: 'PF', nome: 'Israel (nome completo não informado)', documento: 'Não informado 01' }],
+  locatarios: [{ chave: 'l', tipoPessoa: 'PF', nome: 'Teodoro (nome completo não informado)', documento: 'Não informado 01' }],
   contratos: [{ chave: 'k', imovel: 'i', locatario: 'l', unidades: ['u'], inicio: '2025-01-01', terminoPrevisto: '2025-12-31',
     aluguelMensal: '0', diaVencimento: 10, encargos: [{ nome: 'Aluguel', natureza: 'aluguel', valorBase: null }] }],
   profissionais: [{ chave: 'p', nome: 'Responsável a definir' }],
@@ -36,7 +36,7 @@ test('cadastros incompletos: avisos de regra somem ao corrigir o dado; pendênci
     ['carteiras', `/api/carteiras/${byEntity('carteiras').registroId}`, { titularDocumento: '11.222.333/0001-81' }],
     ['imoveis', `/api/imoveis/${byEntity('imoveis').registroId}`, { endereco: 'Rua Teste, 10' }],
     ['unidades', `/api/unidades/${byEntity('unidades').registroId}`, { areaPrivativa: '120.00' }],
-    ['locatarios', `/api/locatarios/${byEntity('locatarios').registroId}`, { nome: 'Israel Souza', documento: '529.982.247-25' }],
+    ['locatarios', `/api/locatarios/${byEntity('locatarios').registroId}`, { nome: 'Teodoro Souza', documento: '529.982.247-25' }],
     ['contratos', `/api/contratos/${byEntity('contratos').registroId}`, { aluguelMensal: '1500.00', terminoPrevisto: '2027-12-31', nomeDocumento: 'contrato.pdf', garantiaTipo: 'Caução', multaAtrasoPercentual: '2.00' }],
     ['obras', `/api/obras/${byEntity('obras').registroId}`, { responsavelProfissionalId: professional.body.id, orcamento: '50000.00' }],
   ];

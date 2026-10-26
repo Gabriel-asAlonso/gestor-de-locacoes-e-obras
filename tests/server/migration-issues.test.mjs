@@ -119,7 +119,7 @@ test('importador: cadastros provisórios, obra concluída e pendências sincroni
     carteiras: [{ chave: 'c', nome: 'Titular a confirmar', titularNome: 'Titular não informado', titularDocumento: 'Não informado' }],
     imoveis: [{ chave: 'i', carteira: 'c', nome: 'Imóvel – Planilha', endereco: 'Endereço não informado', tipo: 'outro' }],
     unidades: [{ chave: 'u1', imovel: 'i', nome: 'Sala 1', tipo: 'sala_comercial', areaPrivativa: '0' }, { chave: 'u2', imovel: 'i', nome: 'Sala 2', tipo: 'sala_comercial', areaPrivativa: '0' }],
-    locatarios: [{ chave: 'l', tipoPessoa: 'PF', nome: 'Israel (nome completo não informado)', documento: 'Não informado 01' }],
+    locatarios: [{ chave: 'l', tipoPessoa: 'PF', nome: 'Teodoro (nome completo não informado)', documento: 'Não informado 01' }],
     contratos: ['u1', 'u2'].map((unit) => ({ chave: `k-${unit}`, imovel: 'i', locatario: 'l', unidades: [unit], inicio: '2026-01-01', terminoPrevisto: '2026-12-31',
       aluguelMensal: unit === 'u1' ? '1700.00' : '0', diaVencimento: 30, encargos: [{ nome: 'Aluguel', natureza: 'aluguel', valorBase: null }] })),
     profissionais: [{ chave: 'p', nome: 'Responsável a definir' }],
@@ -143,8 +143,8 @@ test('importador: cadastros provisórios, obra concluída e pendências sincroni
   assert.ok(titles(find('carteiras', 'Titular a confirmar')).includes('Documento (CPF/CNPJ) do titular não informado'));
   assert.ok(titles(find('imoveis', 'Imóvel – Planilha')).includes('Endereço completo não informado'));
   assert.ok(titles(find('unidades', 'Sala 1')).includes('Área privativa não informada'));
-  assert.deepEqual(titles(find('locatarios', 'Israel')).sort(), ['CPF/CNPJ não informado', 'Nome ou razão social não informado']);
-  const contractRows = gaps.body.data.filter((row) => row.entidade === 'contratos' && row.registroNome.startsWith('Israel'));
+  assert.deepEqual(titles(find('locatarios', 'Teodoro')).sort(), ['CPF/CNPJ não informado', 'Nome ou razão social não informado']);
+  const contractRows = gaps.body.data.filter((row) => row.entidade === 'contratos' && row.registroNome.startsWith('Teodoro'));
   assert.equal(contractRows.length, 2);
   const linked = contractRows.flatMap((row) => row.itens).find((item) => item.origem === 'pendencia');
   assert.equal(linked.descricao, 'Texto novo.');
