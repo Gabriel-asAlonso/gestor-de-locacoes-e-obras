@@ -14,7 +14,7 @@ Internet ──443──> Nginx ──┬── /assets, imagens ───> /opt
 
 | Caminho | Conteúdo | Dono |
 | --- | --- | --- |
-| `/opt/locacoes/releases/<versão>` | código de cada versão instalada | `locacoes` |
+| `/opt/locacoes/releases/<versão>` | código de cada versão instalada | `locacoes` (pasta 755: o Nginx lê o build) |
 | `/opt/locacoes/app` | link para a versão ativa | `root` |
 | `/etc/locacoes/locacoes.env` | configuração e segredos (modelo: `deploy/locacoes.env.example`) | `root:locacoes`, 640 |
 | `/var/lib/locacoes/` | `locacoes.sqlite` e `uploads/` (todo o dado do cliente) | `locacoes`, 750 |
@@ -38,8 +38,14 @@ node --version
 fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
 echo '/swapfile none swap sw 0 0' >> /etc/fstab
 
-# Firewall: só SSH e web
-ufw allow OpenSSH && ufw allow 'Nginx Full' && ufw --force enable
+# Firewall: só SSH e web. Confira a porta do SSH antes (na HostGator é 22022):
+#   sshd -T | grep '^port'
+# Liberar a porta errada tranca o acesso ao servidor.
+ufw allow 22022/tcp && ufw allow 'Nginx Full' && ufw --force enable
+
+# Bloqueio de força bruta no SSH (mesma porta)
+printf '[sshd]\nenabled = true\nport = 22022\nmaxretry = 5\nbantime = 1h\n' > /etc/fail2ban/jail.d/sshd.local
+systemctl restart fail2ban
 
 # Atualizações de segurança automáticas
 dpkg-reconfigure -plow unattended-upgrades
@@ -54,7 +60,8 @@ Recomendado: entrar por chave SSH e desativar login por senha (`PasswordAuthenti
 useradd --system --create-home --home-dir /opt/locacoes --shell /usr/sbin/nologin locacoes
 mkdir -p /opt/locacoes/releases /var/lib/locacoes/uploads /var/backups/locacoes /etc/locacoes
 chown -R locacoes:locacoes /opt/locacoes /var/lib/locacoes /var/backups/locacoes
-chmod 750 /var/lib/locacoes && chmod 700 /var/backups/locacoes
+# O Nginx (www-data) precisa ler o build em /opt/locacoes; o banco continua fechado.
+chmod 755 /opt/locacoes && chmod 750 /var/lib/locacoes /var/lib/locacoes/uploads && chmod 700 /var/backups/locacoes
 ```
 
 Copie `deploy/locacoes.env.example` para `/etc/locacoes/locacoes.env`, troque `SEU_DOMINIO` e

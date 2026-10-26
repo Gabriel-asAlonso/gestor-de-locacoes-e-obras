@@ -15,7 +15,7 @@ BASE=/opt/locacoes
 ENV_FILE=/etc/locacoes/locacoes.env
 NAME=$(basename "$ZIP" .zip)
 TARGET=$BASE/releases/$NAME
-PREVIOUS=$(readlink -f "$BASE/app" 2>/dev/null || true)
+PREVIOUS=$([[ -L $BASE/app ]] && readlink -f "$BASE/app" || true)
 as_app() { sudo -u locacoes -H "$@"; }
 
 [[ -f $ENV_FILE ]] || { echo "Falta $ENV_FILE (modelo em deploy/locacoes.env.example)." >&2; exit 1; }
@@ -31,7 +31,7 @@ chown -R locacoes:locacoes "$TARGET"
 
 echo "==> 2/7 Backup do banco e dos uploads"
 if [[ -f /var/lib/locacoes/locacoes.sqlite ]]; then
-  as_app bash -c "cd '$TARGET' && node --env-file='$ENV_FILE' scripts/backup.mjs"
+  as_app bash -c "umask 077 && cd '$TARGET' && node --env-file='$ENV_FILE' scripts/backup.mjs"
 else
   echo "    (primeira instalação: ainda não há banco)"
 fi
@@ -52,7 +52,7 @@ systemctl start locacoes-api locacoes-web
 
 echo "==> 7/7 Verificando"
 for _ in $(seq 1 20); do
-  if curl -fsS http://127.0.0.1:3001/health >/dev/null && curl -fsS -o /dev/null http://127.0.0.1:3000/; then
+  if curl -fsS http://127.0.0.1:3001/health >/dev/null 2>&1 && curl -fsS -o /dev/null http://127.0.0.1:3000/ 2>/dev/null; then
     echo "OK: versão $NAME ativa."
     [[ -n $PREVIOUS ]] && echo "Versão anterior preservada em $PREVIOUS"
     exit 0
