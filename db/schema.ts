@@ -60,7 +60,11 @@ export const usuarios = sqliteTable('usuarios', {
   id: id(), ...editable(), nome: str('nome').notNull(), email: str('email',254).notNull(), senha_hash: str('senha_hash',255),
   perfil_codigo: domain('perfil_codigo', domains.perfil), papel_codigo: domain('papel_codigo', domains.papelUsuario).notNull().default('usuario'),
   autorizacao_versao: integer('autorizacao_versao').notNull().default(1), status: domain('status', domains.usuarioStatus).notNull().default('pendente'), ativo: bool('ativo').notNull().default(false),
+  // Senha provisória (cadastro ou redefinição administrativa): exige senha pessoal antes de usar o sistema.
+  troca_senha_obrigatoria: bool('troca_senha_obrigatoria').notNull().default(false),
 }, t => [...checks(t), uniqueIndex('usuarios_email_uq').on(sql`lower(trim(${t.email}))`),
+  // A conta Master é única: nenhum fluxo de cadastro pode duplicá-la.
+  uniqueIndex('usuarios_master_unico').on(t.papel_codigo).where(sql`${t.papel_codigo} = 'master'`),
   check('usuarios_status_ativo', sql`(${t.status}='ativo' AND ${t.ativo}=1) OR (${t.status}!='ativo' AND ${t.ativo}=0)`),
   check('usuarios_ativo_perfil',sql`${t.status}!='ativo' OR ${t.perfil_codigo} IS NOT NULL`),
   check('usuarios_autorizacao_versao',sql`${t.autorizacao_versao} >= 1`)]);

@@ -1,5 +1,6 @@
 export type UserStatus = 'pendente' | 'ativo' | 'rejeitado' | 'inativo';
-export interface SessionUser { id: string; nome: string; email: string; perfilCodigo: string | null; status: UserStatus; ativo: boolean }
+/** `trocaSenhaObrigatoria`: provisional password; the API blocks everything but the session routes until it is replaced. */
+export interface SessionUser { id: string; nome: string; email: string; perfilCodigo: string | null; status: UserStatus; ativo: boolean; trocaSenhaObrigatoria: boolean }
 export interface SessionInfo { usuario: SessionUser; permissoes: string[] }
 export interface SessionTokens extends SessionInfo { token: string; refreshToken: string; expiresAt: string }
 export interface RegistrationInput { nome: string; email: string; senha: string }
@@ -41,6 +42,7 @@ function validateSession(value: unknown): SessionTokens {
     || !value.refreshToken || typeof value.expiresAt !== 'string' || !Number.isFinite(Date.parse(value.expiresAt))
     || !isObject(value.usuario) || typeof value.usuario.id !== 'string' || typeof value.usuario.nome !== 'string'
     || typeof value.usuario.email !== 'string' || value.usuario.status !== 'ativo' || value.usuario.ativo !== true
+    || typeof value.usuario.trocaSenhaObrigatoria !== 'boolean'
     || !Array.isArray(value.permissoes) || !value.permissoes.every(p => typeof p === 'string')) {
     throw new ApiError('Resposta inválida da API. Tente novamente.', 502, 'RESPOSTA_INVALIDA');
   }
@@ -198,6 +200,15 @@ export class ApiClient {
       if (error instanceof ApiError && error.status === 403) this.clear();
       throw error;
     }
+  }
+
+  /** Sets the personal password; the API answers with a fresh session that replaces this one. */
+  async changePassword(novaSenha: string, senhaAtual?: string): Promise<SessionInfo> {
+    const generation = this.generation;
+    const session = validateSession(await this.request('/auth/password', { method: 'POST', body: JSON.stringify({ novaSenha, ...(senhaAtual ? { senhaAtual } : {}) }) }));
+    if (generation !== this.generation) throw sessionExpired();
+    this.publish(session);
+    return { usuario: session.usuario, permissoes: session.permissoes };
   }
 
   async request<T>(path: string, init: RequestInit = {}): Promise<T> {

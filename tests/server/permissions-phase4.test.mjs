@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prepare, post, get, bearer, loginAs, ADMIN } from './setup.mjs';
+import { prepare, post, get, bearer, loginAs, loginFirstAccess, ADMIN } from './setup.mjs';
 
 const { app } = await prepare();
 
@@ -42,23 +42,23 @@ test('fluxo completo de aprovação, autorização, delegação, auditoria e inv
   assert.equal((await get(app, '/api/carteiras', bearer(oldUserToken))).status, 200);
   assert.equal((await get(app, '/api/imoveis', bearer(oldUserToken))).status, 403);
 
-  const delegateRegistration = await post(app, '/api/auth/register', {
-    nome: 'Gestora delegada', email: 'gestora@teste.com', senha: 'senha-gestora-1234',
+  const delegatePermissions = ['painel:ler'];
+  const delegate = await request('POST', '/api/users', masterToken, {
+    nome: 'Gestora delegada', email: 'gestora@teste.com', senha: 'senha-gestora-1234', papel: 'gestor', permissoes: delegatePermissions,
   });
-  const delegateId = delegateRegistration.body.id;
-  const delegatePermissions = ['usuarios:ler', 'usuarios:aprovar', 'permissoes:ler', 'permissoes:editar', 'painel:ler'];
-  assert.equal((await request('POST', `/api/users/${delegateId}/approve`, masterToken, { permissoes: delegatePermissions })).status, 200);
-  const delegateToken = await loginAs(app, { email: 'gestora@teste.com', senha: 'senha-gestora-1234' });
+  assert.equal(delegate.status, 201);
+  const delegateId = delegate.body.id;
+  const delegateToken = await loginFirstAccess(app, { email: 'gestora@teste.com', senha: 'senha-gestora-1234' });
 
   const selfEscalation = await request('PUT', `/api/users/${delegateId}/permissions`, delegateToken, {
     permissoes: [...delegatePermissions, 'imoveis:ler'],
   });
-  assert.equal(selfEscalation.status, 403);
+  assert.equal(selfEscalation.status, 404, 'a própria conta do gestor fica fora do seu escopo');
 
-  const illegalDelegation = await request('PUT', `/api/users/${userId}/permissions`, delegateToken, {
-    permissoes: ['imoveis:ler'],
+  const outOfScope = await request('PUT', `/api/users/${userId}/permissions`, delegateToken, {
+    permissoes: ['painel:ler'],
   });
-  assert.equal(illegalDelegation.status, 403);
+  assert.equal(outOfScope.status, 404);
 
   const changed = await request('PUT', `/api/users/${userId}/permissions`, masterToken, {
     permissoes: ['painel:ler', 'imoveis:ler'],

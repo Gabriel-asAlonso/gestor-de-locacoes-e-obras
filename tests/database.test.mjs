@@ -112,7 +112,7 @@ test('database on 0010 upgrades through every later migration',()=>{
   try {
     applyMigrationPrefix(raw,11);
     assert.deepEqual(migrate(raw),migrationFiles().slice(11).map(file=>file.tag));
-    assert.equal(assertMigrationsReady(raw).tag,'0016_greedy_shooting_star');
+    assert.equal(assertMigrationsReady(raw).tag,'0018_senha_provisoria');
     assert.deepEqual(raw.prepare('PRAGMA foreign_key_check').all(),[]);
   } finally {raw.close();}
 });
@@ -120,9 +120,9 @@ test('database on immutable 0013 upgrades through 0014 and 0015, then rejects in
   const raw=openSqlite(':memory:');
   try {
     applyMigrationPrefix(raw,14);
-    assert.throws(()=>assertMigrationsReady(raw),/Migrations pendentes: 0014_migracao_pendencias, 0015_reforcos_integridade_incrementais, 0016_greedy_shooting_star/);
-    assert.deepEqual(migrate(raw),['0014_migracao_pendencias','0015_reforcos_integridade_incrementais','0016_greedy_shooting_star']);
-    assert.deepEqual(assertMigrationsReady(raw),{tag:'0016_greedy_shooting_star',migrations:17});
+    assert.throws(()=>assertMigrationsReady(raw),/Migrations pendentes: 0014_migracao_pendencias, 0015_reforcos_integridade_incrementais, 0016_greedy_shooting_star, 0017_gestor_e_master_unico, 0018_senha_provisoria/);
+    assert.deepEqual(migrate(raw),['0014_migracao_pendencias','0015_reforcos_integridade_incrementais','0016_greedy_shooting_star','0017_gestor_e_master_unico','0018_senha_provisoria']);
+    assert.deepEqual(assertMigrationsReady(raw),{tag:'0018_senha_provisoria',migrations:19});
     raw.exec("BEGIN; INSERT INTO __write_context(id,contexto_ator) VALUES(1,'teste-0015')");
     assert.throws(()=>raw.exec("INSERT INTO imobiliarias(codigo,razao_social,documento,creci,contato_nome,observacoes) VALUES('IMO-0015','Teste','123','CRECI','Contato','   ')") ,/imobiliarias_observacoes_text/);
     raw.exec('ROLLBACK');

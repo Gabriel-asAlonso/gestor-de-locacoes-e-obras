@@ -7,9 +7,15 @@ interface MigrationEntry { idx: number; tag: string; when: number }
 interface AppliedMigration { id: number; tag: string; hash: string; created_at: number }
 // 0009 was executed once locally before its SQL file was normalised. Keeping the
 // exact historical checksum as an explicit alias lets that database advance
-// without rewriting migration history. No other checksum mismatch is accepted.
+// without rewriting migration history. 0011–0013 were applied to the official
+// database (.data/locacoes.sqlite) on 2026-10-18 in their hardened form (snapshot
+// 3469125) before f51d47b restored them and moved the hardening to 0015; 0015 was
+// verified to apply cleanly on top of those versions. No other checksum mismatch is accepted.
 const compatibleHistoricalHashes: Readonly<Record<string, readonly string[]>> = {
   '0009_observabilidade_e_correlacao': ['55c76233722a9da9028aa635c9b8ae514c7fac9b71cf131b08e0af02009ec915'],
+  '0011_aromatic_tyrannus': ['74d80af028fba7934de96ba0cfab067202bfecfb7e6a0e6871426de09e33b084'],
+  '0012_stiff_hellfire_club': ['7231fa8ca7415d87d8414ad57c307a64d8d45fd04b62420e6a2cbc3d4db1d029'],
+  '0013_long_madame_hydra': ['0f10999d494918401fcbb06391590881ea86bcd3c09f66e0b61fe77fca27c856'],
 };
 function migrationHashMatches(tag: string, expected: string, stored: unknown): boolean {
   const storedHash = String(stored);

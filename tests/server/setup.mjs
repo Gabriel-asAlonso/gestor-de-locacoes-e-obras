@@ -67,3 +67,17 @@ export async function loginAs(app, creds) {
   const { body } = await post(app, '/api/auth/login', { email: creds.email, senha: creds.senha });
   return body.token;
 }
+
+/**
+ * First access of an account created by Master/Gestor: logs in with the provisional
+ * password, sets a personal one and returns the new access token. `creds.senha` is updated.
+ */
+export async function loginFirstAccess(app, creds) {
+  const { body } = await post(app, '/api/auth/login', { email: creds.email, senha: creds.senha });
+  if (!body.usuario.trocaSenhaObrigatoria) return body.token;
+  const novaSenha = `${creds.senha}-pessoal1`;
+  const changed = await post(app, '/api/auth/password', { novaSenha }, bearer(body.token));
+  if (changed.status !== 200) throw new Error(`Troca de senha falhou: ${changed.status}`);
+  creds.senha = novaSenha;
+  return changed.body.token;
+}

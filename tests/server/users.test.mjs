@@ -11,7 +11,7 @@ test('cria usuário (201) sem retornar a senha/hash', async () => {
   const { status, body } = await post(
     app,
     '/api/users',
-    { nome: 'Novo', email: 'novo@teste.com', senha: 'senha-nova-1234', perfilCodigo: 'usuario', ativo: true },
+    { nome: 'Novo', email: 'novo@teste.com', senha: 'senha-nova-1234' },
     bearer(token),
   );
   assert.equal(status, 201);
@@ -25,7 +25,7 @@ test('senha é armazenada com hash seguro (scrypt), nunca em texto', async () =>
   const { body } = await post(
     app,
     '/api/users',
-    { nome: 'Hash', email: 'hash@teste.com', senha: 'senha-hash-1234', perfilCodigo: 'usuario', ativo: true },
+    { nome: 'Hash', email: 'hash@teste.com', senha: 'senha-hash-1234' },
     bearer(token),
   );
   const row = await findUserById(body.id);
@@ -39,7 +39,7 @@ test('e-mail duplicado devolve 409 CONFLITO', async () => {
   const dup = await post(
     app,
     '/api/users',
-    { nome: 'Dup', email: ADMIN.email, senha: 'senha-dup-1234', perfilCodigo: 'usuario', ativo: true },
+    { nome: 'Dup', email: ADMIN.email, senha: 'senha-dup-1234' },
     bearer(token),
   );
   assert.equal(dup.status, 409);
@@ -50,7 +50,7 @@ test('e-mail duplicado ignora caixa (unicidade normalizada)', async () => {
   const dup = await post(
     app,
     '/api/users',
-    { nome: 'Dup2', email: ADMIN.email.toUpperCase(), senha: 'senha-dup-1234', perfilCodigo: 'usuario', ativo: true },
+    { nome: 'Dup2', email: ADMIN.email.toUpperCase(), senha: 'senha-dup-1234' },
     bearer(token),
   );
   assert.equal(dup.status, 409);
@@ -61,8 +61,6 @@ test('criar usuário sem autenticação devolve 401', async () => {
     nome: 'X',
     email: 'x@teste.com',
     senha: 'senha-1234',
-    perfilCodigo: 'usuario',
-    ativo: true,
   });
   assert.equal(res.status, 401);
 });
@@ -77,7 +75,7 @@ test('campos controlados pelo sistema são rejeitados (strict)', async () => {
   const res = await post(
     app,
     '/api/users',
-    { nome: 'Y', email: 'y@teste.com', senha: 'senha-1234', perfilCodigo: 'usuario', ativo: true, id: 'forjado', createdBy: 'x' },
+    { nome: 'Y', email: 'y@teste.com', senha: 'senha-1234', id: 'forjado', createdBy: 'x' },
     bearer(token),
   );
   assert.equal(res.status, 400);
