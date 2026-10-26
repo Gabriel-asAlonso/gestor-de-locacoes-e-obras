@@ -20,10 +20,8 @@ export const contractListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
 }).strict().refine((value) => Boolean(value.page) === Boolean(value.limit), { message: 'page e limit devem ser informados juntos.' });
 
-export const contractCreateSchema = z.object({
-  imovelId: z.string().uuid(),
-  locatarioId: z.string().uuid(),
-  unidadeIds: z.array(z.string().uuid()).min(1, 'Selecione ao menos uma unidade.'),
+/** Contract terms: the only part of a contract that can still change after it is issued (see the DB triggers). */
+const contractTermsSchema = z.object({
   inicio: dateString,
   terminoPrevisto: dateString,
   aluguelMensal: z.string().trim().regex(/^\d+(\.\d{1,2})?$/, 'Aluguel inválido.'),
@@ -45,6 +43,12 @@ export const contractCreateSchema = z.object({
   garantiaDetalhe: optionalText(5000),
   regraPrimeiraCobranca: optionalText(60),
   nomeDocumento: optionalText(255),
+});
+
+export const contractCreateSchema = contractTermsSchema.extend({
+  imovelId: z.string().uuid(),
+  locatarioId: z.string().uuid(),
+  unidadeIds: z.array(z.string().uuid()).min(1, 'Selecione ao menos uma unidade.'),
   encargos: z.array(z.object({
     nome: z.string().trim().min(1).max(100),
     natureza: z.enum(domains.natureza),
@@ -53,6 +57,11 @@ export const contractCreateSchema = z.object({
 }).strict().refine((value) => value.terminoPrevisto >= value.inicio, { message: 'O término deve ser posterior ao início.', path: ['terminoPrevisto'] })
   .refine((value) => value.encargos.filter((item) => item.natureza === 'aluguel').length <= 1, { message: 'Apenas um item de aluguel é permitido.', path: ['encargos'] });
 
+// Parties, units and composition are immutable once issued (an amendment is a future feature), so they are not accepted here.
+export const contractPatchSchema = contractTermsSchema.partial().strict().refine((value) => Object.keys(value).length > 0, { message: 'Informe ao menos um campo.' })
+  .refine((value) => value.aluguelMensal === undefined || Number(value.aluguelMensal) > 0, { message: 'Informe um aluguel maior que zero.', path: ['aluguelMensal'] });
+
 export const contractIdSchema = z.object({ id: z.string().uuid() }).strict();
 export type ContractListQuery = z.infer<typeof contractListQuerySchema>;
 export type ContractCreateDto = z.infer<typeof contractCreateSchema>;
+export type ContractPatchDto = z.infer<typeof contractPatchSchema>;

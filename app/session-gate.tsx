@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ComponentType, type FormEvent } from 'react';
 import { ApiError, type SessionInfo } from './services/api-client';
 import { authService } from './services/auth.service';
+import { PasswordSetupDialog } from './components/auth/password-setup-dialog';
 
 export interface LoginProps {
   loading: boolean;
@@ -52,6 +53,13 @@ export function SessionGate({ loginView: LoginView, workspace: Workspace }: {
   }
 
   if (!session || restoring) return <LoginView loading={loading} error={error} onSubmit={onSubmit} />;
+  // Provisional password: the mandatory dialog opens over the current (login) screen and
+  // only a personal password — which publishes a fresh session — or leaving dismisses it.
+  if (session.usuario.trocaSenhaObrigatoria) return <>
+    <div inert><LoginView loading={false} error="" onSubmit={onSubmit} /></div>
+    <PasswordSetupDialog nome={session.usuario.nome} onLogout={onLogout}
+      onSave={async novaSenha => { setSession(await authService.changePassword(novaSenha)); }} />
+  </>;
   return <div aria-busy={loading} inert={loading || undefined}>
     <Workspace session={session} onLogout={onLogout} />
   </div>;

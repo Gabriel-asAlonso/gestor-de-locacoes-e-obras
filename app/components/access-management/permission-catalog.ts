@@ -1,90 +1,75 @@
-import type { PermissionGroup } from './access-management.types';
+import type { PermissionAction, PermissionModule, PermissionResource } from './access-management.types';
 
-/** Presentation catalogue kept in sync with the server's stable permission codes. */
-export const PERMISSION_GROUPS: PermissionGroup[] = [
-  {
-    id: 'painel', label: 'Painel', description: 'Entrada e visão consolidada do sistema.', permissions: [
-      { code: 'painel:ler', label: 'Visualizar painel', description: 'Acessar as visões gerais dos módulos autorizados.' },
-    ],
-  },
-  {
-    id: 'patrimonio', label: 'Patrimônio', description: 'Carteiras, imóveis e unidades.', permissions: [
-      { code: 'carteiras:ler', label: 'Visualizar carteiras', description: 'Consultar carteiras e seus indicadores.' },
-      { code: 'carteiras:criar', label: 'Criar carteiras', description: 'Cadastrar novas carteiras.' },
-      { code: 'carteiras:editar', label: 'Editar carteiras', description: 'Atualizar cadastros existentes.' },
-      { code: 'imoveis:ler', label: 'Visualizar imóveis', description: 'Consultar imóveis e seus detalhes.' },
-      { code: 'imoveis:criar', label: 'Criar imóveis', description: 'Cadastrar imóveis.' },
-      { code: 'imoveis:editar', label: 'Editar imóveis', description: 'Atualizar imóveis existentes.' },
-      { code: 'unidades:ler', label: 'Visualizar unidades', description: 'Consultar ocupação e unidades.' },
-      { code: 'unidades:criar', label: 'Criar unidades', description: 'Cadastrar unidades.' },
-      { code: 'unidades:editar', label: 'Editar unidades', description: 'Atualizar unidades existentes.' },
-    ],
-  },
-  {
-    id: 'locacao', label: 'Relacionamentos e locação', description: 'Locatários, imobiliárias e contratos.', permissions: [
-      { code: 'locatarios:ler', label: 'Visualizar locatários', description: 'Consultar locatários e vínculos.' },
-      { code: 'locatarios:criar', label: 'Criar locatários', description: 'Cadastrar locatários.' },
-      { code: 'locatarios:editar', label: 'Editar locatários', description: 'Atualizar cadastros de locatários.' },
-      { code: 'imobiliarias:ler', label: 'Visualizar imobiliárias', description: 'Consultar imobiliárias vinculadas.' },
-      { code: 'imobiliarias:criar', label: 'Criar imobiliárias', description: 'Cadastrar imobiliárias.' },
-      { code: 'contratos:ler', label: 'Visualizar contratos', description: 'Consultar contratos e composição.' },
-      { code: 'contratos:criar', label: 'Criar contratos', description: 'Cadastrar contratos de locação.' },
-    ],
-  },
-  {
-    id: 'recebiveis', label: 'Recebíveis', description: 'Cobranças, recebimentos e negociações.', permissions: [
-      { code: 'cobrancas:ler', label: 'Visualizar cobranças', description: 'Consultar cobranças e saldos.' },
-      { code: 'cobrancas:criar', label: 'Criar cobranças', description: 'Emitir novas cobranças.' },
-      { code: 'recebimentos:ler', label: 'Visualizar recebimentos', description: 'Consultar histórico de recebimentos.' },
-      { code: 'recebimentos:registrar', label: 'Registrar recebimentos', description: 'Dar baixa em cobranças.' },
-      { code: 'recebimentos:estornar', label: 'Estornar recebimentos', description: 'Reverter recebimentos registrados.' },
-      { code: 'negociacoes:ler', label: 'Visualizar negociações', description: 'Consultar acordos e parcelas.' },
-      { code: 'negociacoes:registrar', label: 'Registrar negociações', description: 'Criar e substituir acordos.' },
-    ],
-  },
-  {
-    id: 'financeiro', label: 'Financeiro', description: 'Despesas, pagamentos e fornecedores.', permissions: [
-      { code: 'despesas:ler', label: 'Visualizar despesas', description: 'Consultar obrigações financeiras.' },
-      { code: 'despesas:criar', label: 'Criar despesas', description: 'Cadastrar despesas e contratações.' },
-      { code: 'despesas:pagar', label: 'Registrar pagamentos', description: 'Dar baixa em despesas.' },
-      { code: 'despesas:estornar', label: 'Estornar pagamentos', description: 'Reverter pagamentos registrados.' },
-      { code: 'fornecedores:ler', label: 'Visualizar fornecedores', description: 'Consultar fornecedores.' },
-      { code: 'fornecedores:criar', label: 'Criar fornecedores', description: 'Cadastrar fornecedores.' },
-      { code: 'categorias-despesa:ler', label: 'Visualizar categorias', description: 'Consultar categorias de despesa.' },
-    ],
-  },
-  {
-    id: 'obras', label: 'Obras', description: 'Execução, equipe, sócios, aportes e documentos.', permissions: [
-      { code: 'obras:ler', label: 'Visualizar obras', description: 'Consultar painéis e detalhes das obras.' },
-      { code: 'obras:criar', label: 'Criar obras', description: 'Cadastrar novas obras.' },
-      { code: 'obras:editar', label: 'Gerenciar execução', description: 'Editar obras, atividades, equipe, diário e caixa.' },
-      { code: 'profissionais:ler', label: 'Visualizar profissionais', description: 'Consultar profissionais da execução.' },
-      { code: 'profissionais:criar', label: 'Criar profissionais', description: 'Cadastrar profissionais.' },
-      { code: 'socios:ler', label: 'Visualizar sócios', description: 'Consultar participações.' },
-      { code: 'socios:gerir', label: 'Gerenciar sócios', description: 'Adicionar, editar e retirar participações.' },
-      { code: 'aportes:ler', label: 'Visualizar aportes', description: 'Consultar aportes e cotas.' },
-      { code: 'aportes:registrar', label: 'Registrar aportes', description: 'Criar solicitações de aporte.' },
-      { code: 'aportes:pagar', label: 'Registrar pagamento de cotas', description: 'Dar baixa nas cotas dos aportes.' },
-      { code: 'documentos:ler', label: 'Visualizar documentos', description: 'Consultar documentos vinculados.' },
-      { code: 'documentos:gerir', label: 'Gerenciar documentos', description: 'Adicionar e retirar documentos.' },
-    ],
-  },
-  {
-    id: 'administracao', label: 'Administração', description: 'Usuários, solicitações e delegação de acessos.', permissions: [
-      { code: 'usuarios:ler', label: 'Visualizar usuários', description: 'Acessar a lista e os dados das contas.' },
-      { code: 'usuarios:criar', label: 'Criar usuários', description: 'Cadastrar contas administrativamente.' },
-      { code: 'usuarios:editar', label: 'Editar usuários', description: 'Atualizar dados de contas.' },
-      { code: 'usuarios:inativar', label: 'Inativar usuários', description: 'Bloquear o acesso sem apagar o histórico.' },
-      { code: 'usuarios:aprovar', label: 'Aprovar solicitações', description: 'Aprovar novos cadastros e definir seus acessos iniciais.' },
-      { code: 'usuarios:rejeitar', label: 'Rejeitar solicitações', description: 'Rejeitar novos cadastros.' },
-      { code: 'usuarios:ativar', label: 'Reativar usuários', description: 'Restabelecer contas que foram inativadas.' },
-      { code: 'permissoes:ler', label: 'Visualizar permissões', description: 'Consultar os acessos de cada usuário.' },
-      { code: 'permissoes:editar', label: 'Administrar permissões', description: 'Conceder e remover acessos delegáveis.' },
-      { code: 'logs:auditoria:ler', label: 'Consultar auditoria', description: 'Consultar ações e alterações registradas no sistema.' },
-      { code: 'logs:tecnicos:ler', label: 'Consultar logs técnicos', description: 'Acessar diagnósticos internos; recomendado somente para Master e suporte técnico.' },
-    ],
-  },
+/**
+ * Presentation catalogue of the delegable permission codes, kept in sync with the
+ * server (`DELEGABLE_PERMISSIONS`). Account management (usuarios:*, permissoes:*) is
+ * structural — it comes from the Master/Gestor level — so it never appears here.
+ */
+const ver = (code: string): PermissionAction => ({ code, label: 'Ver' });
+const criar = (code: string, label = 'Criar'): PermissionAction => ({ code, label });
+const editar = (code: string, label = 'Editar'): PermissionAction => ({ code, label });
+
+export const PERMISSION_MODULES: PermissionModule[] = [
+  { id: 'painel', label: 'Painel', resources: [
+    { id: 'painel', label: 'Visão geral', actions: { ver: ver('painel:ler') } },
+  ] },
+  { id: 'patrimonio', label: 'Patrimônio', resources: [
+    { id: 'carteiras', label: 'Carteiras', actions: { ver: ver('carteiras:ler'), criar: criar('carteiras:criar'), editar: editar('carteiras:editar') } },
+    { id: 'imoveis', label: 'Imóveis', actions: { ver: ver('imoveis:ler'), criar: criar('imoveis:criar'), editar: editar('imoveis:editar') } },
+    { id: 'unidades', label: 'Unidades', actions: { ver: ver('unidades:ler'), criar: criar('unidades:criar'), editar: editar('unidades:editar') } },
+  ] },
+  { id: 'locacao', label: 'Locação', resources: [
+    { id: 'locatarios', label: 'Locatários', actions: { ver: ver('locatarios:ler'), criar: criar('locatarios:criar'), editar: editar('locatarios:editar') } },
+    { id: 'imobiliarias', label: 'Imobiliárias', actions: { ver: ver('imobiliarias:ler'), criar: criar('imobiliarias:criar') } },
+    { id: 'contratos', label: 'Contratos', actions: { ver: ver('contratos:ler'), criar: criar('contratos:criar'), editar: editar('contratos:editar') } },
+  ] },
+  { id: 'recebiveis', label: 'Recebíveis', resources: [
+    { id: 'cobrancas', label: 'Cobranças', actions: { ver: ver('cobrancas:ler'), criar: criar('cobrancas:criar') } },
+    { id: 'recebimentos', label: 'Recebimentos', actions: { ver: ver('recebimentos:ler'), criar: criar('recebimentos:registrar', 'Registrar') }, extras: [{ code: 'recebimentos:estornar', label: 'Estornar' }] },
+    { id: 'negociacoes', label: 'Negociações', actions: { ver: ver('negociacoes:ler'), criar: criar('negociacoes:registrar', 'Registrar') } },
+  ] },
+  { id: 'financeiro', label: 'Financeiro', resources: [
+    { id: 'despesas', label: 'Despesas', actions: { ver: ver('despesas:ler'), criar: criar('despesas:criar') }, extras: [{ code: 'despesas:pagar', label: 'Pagar' }, { code: 'despesas:estornar', label: 'Estornar' }] },
+    { id: 'fornecedores', label: 'Fornecedores', actions: { ver: ver('fornecedores:ler'), criar: criar('fornecedores:criar') } },
+    { id: 'categorias', label: 'Categorias de despesa', actions: { ver: ver('categorias-despesa:ler') } },
+  ] },
+  { id: 'obras', label: 'Obras', resources: [
+    { id: 'obras', label: 'Obras', actions: { ver: ver('obras:ler'), criar: criar('obras:criar'), editar: editar('obras:editar', 'Gerenciar') } },
+    { id: 'profissionais', label: 'Profissionais', actions: { ver: ver('profissionais:ler'), criar: criar('profissionais:criar') } },
+    { id: 'socios', label: 'Sócios', actions: { ver: ver('socios:ler'), editar: editar('socios:gerir', 'Gerir') } },
+    { id: 'aportes', label: 'Aportes', actions: { ver: ver('aportes:ler'), criar: criar('aportes:registrar', 'Registrar') }, extras: [{ code: 'aportes:pagar', label: 'Pagar cotas' }] },
+    { id: 'documentos', label: 'Documentos', actions: { ver: ver('documentos:ler'), editar: editar('documentos:gerir', 'Gerir') } },
+  ] },
+  { id: 'administracao', label: 'Auditoria e migração', resources: [
+    { id: 'auditoria', label: 'Auditoria', actions: { ver: ver('logs:auditoria:ler') } },
+    { id: 'tecnicos', label: 'Logs técnicos', actions: { ver: ver('logs:tecnicos:ler') } },
+    { id: 'migracoes', label: 'Migrações', actions: { ver: ver('migracoes:ler'), editar: editar('migracoes:resolver', 'Resolver') } },
+  ] },
 ];
 
-export const AVAILABLE_PERMISSION_CODES = PERMISSION_GROUPS.flatMap(group => group.permissions)
-  .map(permission => permission.code);
+export const resourceCodes = (resource: PermissionResource) => [
+  ...Object.values(resource.actions).map(action => action.code),
+  ...(resource.extras ?? []).map(action => action.code),
+];
+export const moduleCodes = (module: PermissionModule) => module.resources.flatMap(resourceCodes);
+
+export const AVAILABLE_PERMISSION_CODES = PERMISSION_MODULES.flatMap(moduleCodes);
+
+export type ModuleAccess = 'none' | 'read' | 'full' | 'partial';
+export const MODULE_ACCESS_LABEL: Record<ModuleAccess, string> = {
+  none: 'Sem acesso', read: 'Consulta', full: 'Completo', partial: 'Parcial',
+};
+
+export function moduleAccess(module: PermissionModule, selected: ReadonlySet<string>): ModuleAccess {
+  const codes = moduleCodes(module);
+  const granted = codes.filter(code => selected.has(code));
+  if (!granted.length) return 'none';
+  if (granted.length === codes.length) return 'full';
+  const readCodes = module.resources.flatMap(resource => resource.actions.ver ? [resource.actions.ver.code] : []);
+  if (granted.length === readCodes.length && readCodes.every(code => selected.has(code))) return 'read';
+  return 'partial';
+}
+
+/** Modules where the account has any access, for compact summaries in the user list. */
+export const accessibleModules = (selected: ReadonlySet<string>) =>
+  PERMISSION_MODULES.filter(module => moduleAccess(module, selected) !== 'none');

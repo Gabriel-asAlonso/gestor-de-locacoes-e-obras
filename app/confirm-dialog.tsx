@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type RefObject } from "react";
 import { Info, TriangleAlert } from "lucide-react";
 import { ModalPortal } from "./modal-portal";
 
@@ -33,32 +33,7 @@ export function ConfirmDialog({ title, message, confirmLabel, cancelLabel = "Can
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const messageId = useId();
-
-  useEffect(() => {
-    const panel = panelRef.current;
-    if (!panel) return;
-    const previousBodyOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    (panel.querySelector<HTMLElement>("[data-confirm-default]") ?? panel).focus();
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCancel(); return; }
-      if (event.key !== "Tab") return;
-      event.stopPropagation();
-      const focusable = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((element) => element.getClientRects().length > 0);
-      if (!focusable.length) { event.preventDefault(); panel.focus(); return; }
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && (document.activeElement === first || !panel.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && (document.activeElement === last || !panel.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
-    };
-    window.addEventListener("keydown", handleKeyDown, true);
-    return () => {
-      document.body.style.overflow = previousBodyOverflow;
-      window.removeEventListener("keydown", handleKeyDown, true);
-      window.requestAnimationFrame(() => opener?.isConnected && opener.focus());
-    };
-  }, [onCancel]);
+  useModalFocus(panelRef, onCancel, "[data-confirm-default]");
 
   return (
     <ModalPortal>
@@ -77,6 +52,39 @@ export function ConfirmDialog({ title, message, confirmLabel, cancelLabel = "Can
       </div>
     </ModalPortal>
   );
+}
+
+/**
+ * Teclado de um modal em portal: foca `initialFocus` (ou o painel), prende o Tab,
+ * fecha no Esc e devolve o foco a quem abriu. Escuta em captura no `window` para
+ * agir mesmo sobre um formulário já gerenciado pelo shell.
+ */
+export function useModalFocus(panelRef: RefObject<HTMLElement | null>, onClose: () => void, initialFocus?: string) {
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    ((initialFocus ? panel.querySelector<HTMLElement>(initialFocus) : null) ?? panel).focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); return; }
+      if (event.key !== "Tab") return;
+      event.stopPropagation();
+      const focusable = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((element) => element.getClientRects().length > 0);
+      if (!focusable.length) { event.preventDefault(); panel.focus(); return; }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !panel.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && (document.activeElement === last || !panel.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      document.body.style.overflow = previousBodyOverflow;
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.requestAnimationFrame(() => opener?.isConnected && opener.focus());
+    };
+  }, [panelRef, onClose, initialFocus]);
 }
 
 /**

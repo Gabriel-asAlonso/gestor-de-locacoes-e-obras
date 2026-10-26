@@ -31,6 +31,8 @@ yarn-error.log*
 .env*
 !.env.example
 /.data/
+# client data batches (personal data from contracts) stay local
+/migracao/dados/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

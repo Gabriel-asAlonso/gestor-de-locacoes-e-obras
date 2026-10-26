@@ -11,5 +11,6 @@ export const authService = {
   login: (email: string, senha: string) => apiClient.login(email, senha),
   restore: () => apiClient.restore(),
   logout: () => apiClient.logout(),
+  changePassword: (novaSenha: string) => apiClient.changePassword(novaSenha),
   subscribe: (listener: Parameters<ApiClient['subscribe']>[0]) => apiClient.subscribe(listener),
 };

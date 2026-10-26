@@ -10,6 +10,8 @@ import {
   flattenCategorizedDocuments,
   formatDocumentSize,
   isImageDocument,
+  planPropertyDocumentSync,
+  planDocumentSync,
   validateDocumentFile,
 } from "../app/local-documents.ts";
 
@@ -59,4 +61,34 @@ test("organiza anexos nos seis tópicos de imóveis e unidades", () => {
   ]);
   assert.equal(countCategorizedDocuments(categorized), 2);
   assert.deepEqual(flattenCategorizedDocuments(categorized), [contract, photo]);
+});
+
+test("planeja uploads por tópico e retiradas sem reenviar documentos persistidos", () => {
+  const current = createEmptyCategorizedDocuments();
+  const next = createEmptyCategorizedDocuments();
+  const retained = { id: "persistido-1", name: "matricula.pdf", size: 10 };
+  const removed = { id: "persistido-2", name: "foto-antiga.jpg", size: 20 };
+  const file = new File(["novo"], "foto-nova.png", { type: "image/png" });
+  const added = { id: "local-1", name: file.name, size: file.size, file };
+  current["property-documentation"] = [retained];
+  current["property-photos"] = [removed];
+  next["property-documentation"] = [retained];
+  next["property-photos"] = [added];
+
+  const plan = planPropertyDocumentSync(current, next);
+  assert.deepEqual(plan.removals, [removed]);
+  assert.equal(plan.uploads.length, 1);
+  assert.equal(plan.uploads[0].topic, "property-photos");
+  assert.equal(plan.uploads[0].document, added);
+  assert.equal(plan.uploads[0].file, file);
+});
+
+test("planeja anexos simples sem reenviar o documento já persistido", () => {
+  const retained = { id: "persistido-1", name: "vistoria.pdf", size: 10 };
+  const removed = { id: "persistido-2", name: "planta.pdf", size: 20 };
+  const file = new File(["novo"], "foto.png", { type: "image/png" });
+  const added = { id: "local-1", name: file.name, size: file.size, file };
+  const plan = planDocumentSync([retained, removed], [retained, added]);
+  assert.deepEqual(plan.removals, [removed]);
+  assert.deepEqual(plan.uploads, [{ document: added, file }]);
 });

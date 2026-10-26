@@ -31,6 +31,7 @@ import { documentsRoutes } from '../documents/documents.routes.ts';
 import { financeRoutes } from '../work-finance/finance.routes.ts';
 import { journalRoutes, pendingRoutes } from '../work-journal/journal.routes.ts';
 import { workContributionsRoutes, workPartnersRoutes } from '../work-partners/partners.routes.ts';
+import { migrationIssuesRoutes } from '../migration-issues/issues.routes.ts';
 
 export function registerModules(api: Hono<AppEnv>): void {
   api.route('/carteiras', portfoliosRoutes);
@@ -56,4 +57,5 @@ export function registerModules(api: Hono<AppEnv>): void {
   api.route('/obras/:obraId/socios', workPartnersRoutes);
   api.route('/obras/:obraId/aportes', workContributionsRoutes);
   api.route('/documentos', documentsRoutes);
+  api.route('/migracoes', migrationIssuesRoutes);
 }

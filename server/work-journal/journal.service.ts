@@ -68,7 +68,7 @@ export async function createJournalEntry(obraId: string, input: JournalCreateDto
 export async function addJournalFile(obraId: string, diarioId: string, file: File, context: WriteContext) {
   await findJournalEntry(obraId, diarioId);
   await persistLinkedFile(file, context, async (db, audit, documentId) => {
-    await db.insert(documento_vinculos).values({ documento_id: documentId,
+    await db.insert(documento_vinculos).values({ documento_id: documentId, papel: 'anexo',
       diario_id: diarioId, created_by: audit.created_by });
   });
   return findJournalEntry(obraId, diarioId);

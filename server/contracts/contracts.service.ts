@@ -1,10 +1,10 @@
 import { and, asc, desc, eq, inArray, like, or } from 'drizzle-orm';
-import { carteiras, contratos, contrato_encargos, contrato_unidades, imoveis, locatarios, unidades } from '../../db/schema.ts';
+import { carteiras, cobrancas, contratos, contrato_encargos, contrato_unidades, imoveis, locatarios, unidades } from '../../db/schema.ts';
 import { nextCode } from '../common/codes.ts';
 import { rethrowConflict } from '../common/database-errors.ts';
 import { BusinessRuleError, NotFoundError } from '../common/errors.ts';
 import { withRead, withTransaction, type ReadDb, type WriteContext } from '../database/connection.ts';
-import type { ContractCreateDto, ContractListQuery } from './dto.ts';
+import type { ContractCreateDto, ContractListQuery, ContractPatchDto } from './dto.ts';
 
 const selection = {
   id: contratos.id, codigo: contratos.codigo, imovelId: contratos.imovel_id, imovelNome: imoveis.nome,
@@ -117,4 +117,42 @@ export async function createContract(input: ContractCreateDto, context: WriteCon
     });
     return (await findContract(id))!;
   } catch (error) { rethrowConflict(error, 'Conflito ao criar o contrato (código ou composição duplicada).'); }
+}
+
+const TERM_COLUMNS: Array<[keyof ContractPatchDto, keyof typeof contratos.$inferInsert]> = [
+  ['inicio', 'inicio'], ['terminoPrevisto', 'termino_previsto'], ['aluguelMensal', 'aluguel_mensal'], ['diaVencimento', 'dia_vencimento'],
+  ['indiceReajuste', 'indice_reajuste'], ['mesReajuste', 'mes_reajuste'], ['formaPagamentoPrevista', 'forma_pagamento_prevista'],
+  ['formaPagamentoTexto', 'forma_pagamento_texto'], ['observacoes', 'observacoes'], ['finalidade', 'finalidade'], ['dataOcupacao', 'data_ocupacao'],
+  ['dataAssinatura', 'data_assinatura'], ['referenciaPagamento', 'referencia_pagamento'], ['periodicidadeReajusteMeses', 'periodicidade_reajuste_meses'],
+  ['multaAtrasoPercentual', 'multa_atraso_percentual'], ['jurosMensalPercentual', 'juros_mensal_percentual'], ['canalEnvio', 'canal_envio'],
+  ['garantiaTipo', 'garantia_tipo'], ['garantiaDetalhe', 'garantia_detalhe'], ['regraPrimeiraCobranca', 'regra_primeira_cobranca'], ['nomeDocumento', 'nome_documento'],
+];
+
+/**
+ * Corrects the terms of a contract (dates, values, adjustment, guarantee, document). Parties, units and
+ * composition stay immutable once issued. Issued charges keep their own values; the only constraint is
+ * that the new period still covers every charged competence.
+ */
+export async function updateContract(id: string, input: ContractPatchDto, context: WriteContext) {
+  const [current] = await withRead((db) => db.select({ estado: contratos.estado, inicio: contratos.inicio, termino: contratos.termino_previsto }).from(contratos).where(eq(contratos.id, id)).limit(1));
+  if (!current) throw new NotFoundError('Contrato não encontrado.');
+  if (current.estado !== 'ativo' && current.estado !== 'rascunho') throw new BusinessRuleError('Contrato encerrado ou cancelado não pode ser editado.');
+  const inicio = input.inicio ?? current.inicio;
+  const termino = input.terminoPrevisto ?? current.termino;
+  if (termino < inicio) throw new BusinessRuleError('O término deve ser posterior ao início.');
+  const charged = await withRead((db) => db.select({ competencia: cobrancas.competencia }).from(cobrancas).where(eq(cobrancas.contrato_id, id)).orderBy(asc(cobrancas.competencia)));
+  if (charged.length) {
+    // Competences are stored as the first day of the month, so compare at month precision.
+    const first = charged[0]!.competencia.slice(0, 7);
+    const last = charged[charged.length - 1]!.competencia.slice(0, 7);
+    if (inicio.slice(0, 7) > first || termino.slice(0, 7) < last) {
+      throw new BusinessRuleError(`Há cobranças emitidas de ${first.split('-').reverse().join('/')} a ${last.split('-').reverse().join('/')}; a vigência precisa continuar cobrindo esse período.`);
+    }
+  }
+  await withTransaction(context, async (db, audit) => {
+    const values: Partial<typeof contratos.$inferInsert> = { updated_at: audit.updated_at, updated_by: audit.updated_by };
+    for (const [source, target] of TERM_COLUMNS) if (input[source] !== undefined) (values as Record<string, unknown>)[target] = input[source];
+    await db.update(contratos).set(values).where(eq(contratos.id, id));
+  });
+  return (await findContract(id))!;
 }

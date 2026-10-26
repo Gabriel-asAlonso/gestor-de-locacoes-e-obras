@@ -9,7 +9,7 @@ import { once } from 'node:events';
 import { eq, sql } from 'drizzle-orm';
 import { getTableConfig } from 'drizzle-orm/sqlite-core';
 import { openSqlite, openDatabase } from '../db/local.ts';
-import { migrate, rollbackEmpty, migrationFiles } from '../db/migrations.ts';
+import { migrate, rollbackEmpty, migrationFiles, assertMigrationsReady } from '../db/migrations.ts';
 import { seed } from '../db/seed.ts';
 import { toHundredths, fromHundredths } from '../db/fixed-point.ts';
 import * as s from '../db/schema.ts';
@@ -17,6 +17,25 @@ import * as s from '../db/schema.ts';
 const system={system:'teste-integridade'};
 const fail=(fn,pattern)=>assert.rejects(fn,error=>{let text='';for(let e=error;e;e=e.cause)text+=e.message+'\n';assert.match(text,pattern);return true;});
 const add=async(db,table,values)=>(await db.insert(table).values(values).returning())[0];
+const sqliteAffinity=type=>{
+  const value=String(type).toUpperCase();
+  if(value.includes('INT')) return 'INTEGER';
+  if(value.includes('CHAR')||value.includes('CLOB')||value.includes('TEXT')) return 'TEXT';
+  if(value.includes('BLOB')||!value) return 'BLOB';
+  if(value.includes('REAL')||value.includes('FLOA')||value.includes('DOUB')) return 'REAL';
+  return 'NUMERIC';
+};
+function applyMigrationPrefix(sqlite,count) {
+  const files=migrationFiles().slice(0,count);
+  sqlite.exec('BEGIN IMMEDIATE; CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, tag TEXT NOT NULL UNIQUE, hash TEXT NOT NULL, created_at INTEGER NOT NULL)');
+  try {
+    for(const file of files) {
+      for(const statement of file.content.split('--> statement-breakpoint').filter(value=>value.trim())) sqlite.exec(statement);
+      sqlite.prepare('INSERT INTO __drizzle_migrations(id,tag,hash,created_at) VALUES(?,?,?,?)').run(file.idx,file.tag,file.hash,file.when);
+    }
+    sqlite.exec('COMMIT');
+  } catch(error) { if(sqlite.isTransaction) sqlite.exec('ROLLBACK'); throw error; }
+}
 async function fixture(t) {
   const directory=mkdtempSync(join(tmpdir(),'locacoes-db-test-'));
   const path=join(directory,'test.sqlite');
@@ -88,6 +107,54 @@ test('migrations from zero, idempotence, referential integrity and empty rollbac
     assert.equal(migrate(raw).length,migrationFiles().length);
   } finally {raw.close();}
 });
+test('database on 0010 upgrades through every later migration',()=>{
+  const raw=openSqlite(':memory:');
+  try {
+    applyMigrationPrefix(raw,11);
+    assert.deepEqual(migrate(raw),migrationFiles().slice(11).map(file=>file.tag));
+    assert.equal(assertMigrationsReady(raw).tag,'0018_senha_provisoria');
+    assert.deepEqual(raw.prepare('PRAGMA foreign_key_check').all(),[]);
+  } finally {raw.close();}
+});
+test('database on immutable 0013 upgrades through 0014 and 0015, then rejects invalid retrofitted data',()=>{
+  const raw=openSqlite(':memory:');
+  try {
+    applyMigrationPrefix(raw,14);
+    assert.throws(()=>assertMigrationsReady(raw),/Migrations pendentes: 0014_migracao_pendencias, 0015_reforcos_integridade_incrementais, 0016_greedy_shooting_star, 0017_gestor_e_master_unico, 0018_senha_provisoria/);
+    assert.deepEqual(migrate(raw),['0014_migracao_pendencias','0015_reforcos_integridade_incrementais','0016_greedy_shooting_star','0017_gestor_e_master_unico','0018_senha_provisoria']);
+    assert.deepEqual(assertMigrationsReady(raw),{tag:'0018_senha_provisoria',migrations:19});
+    raw.exec("BEGIN; INSERT INTO __write_context(id,contexto_ator) VALUES(1,'teste-0015')");
+    assert.throws(()=>raw.exec("INSERT INTO imobiliarias(codigo,razao_social,documento,creci,contato_nome,observacoes) VALUES('IMO-0015','Teste','123','CRECI','Contato','   ')") ,/imobiliarias_observacoes_text/);
+    raw.exec('ROLLBACK');
+    assert.deepEqual(migrate(raw),[]);
+  } finally {raw.close();}
+});
+test('immutable migration hashes remain pinned to the originally published 0011-0013 files',()=>{
+  const hashes=Object.fromEntries(migrationFiles().filter(file=>file.idx>=11&&file.idx<=13).map(file=>[file.tag,file.hash]));
+  assert.deepEqual(hashes,{
+    '0011_aromatic_tyrannus':'305caf85aac8bb8ef2f8d201b48a873f38d6878caf787e82dd734239baaab60c',
+    '0012_stiff_hellfire_club':'618ebaa98818c88d5de3344e4d1e8b361b8600c2b47d3cba1f142e267fe1a887',
+    '0013_long_madame_hydra':'2faaeecacb5e8b8177f34a1c0bc7b9f3b8e73a54be3bfa92306922c7b091bd0e',
+  });
+});
+test('0015 refuses pre-existing invalid data and rolls the whole upgrade back',()=>{
+  const raw=openSqlite(':memory:');
+  try {
+    applyMigrationPrefix(raw,14);
+    raw.exec("BEGIN; INSERT INTO __write_context(id,contexto_ator) VALUES(1,'teste-0015'); INSERT INTO imobiliarias(codigo,razao_social,documento,creci,contato_nome,observacoes) VALUES('IMO-INVALIDA','Teste','123','CRECI','Contato','   '); DELETE FROM __write_context WHERE id=1; COMMIT");
+    assert.throws(()=>migrate(raw),/integrity_guard_0015|CHECK constraint failed/);
+    assert.equal(raw.prepare('SELECT max(id) AS id FROM __drizzle_migrations').get().id,13);
+    assert.equal(raw.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type='table' AND name='migracao_pendencias'").get().n,0);
+  } finally {raw.close();}
+});
+test('tampered historical migration is rejected instead of being silently accepted',()=>{
+  const raw=openSqlite(':memory:');
+  try {
+    applyMigrationPrefix(raw,14);
+    raw.prepare("UPDATE __drizzle_migrations SET hash='adulterado' WHERE id=13").run();
+    assert.throws(()=>migrate(raw),/Histórico de migrations divergiu/);
+  } finally {raw.close();}
+});
 test('all modeled tables, columns, PKs, FKs, nullability, checks and indexes match the ORM',()=>{
   const raw=openSqlite(':memory:'); migrate(raw);
   try {
@@ -100,7 +167,7 @@ test('all modeled tables, columns, PKs, FKs, nullability, checks and indexes mat
       for(const col of config.columns) {
         const physical=columns.find(c=>c.name===col.name);
         assert.equal(Boolean(physical.notnull),col.notNull,`${name}.${col.name} nullable`);
-        assert.equal(physical.type.toLowerCase(),col.getSQLType().toLowerCase(),`${name}.${col.name} type`);
+        assert.equal(sqliteAffinity(physical.type),sqliteAffinity(col.getSQLType()),`${name}.${col.name} type affinity`);
         assert.equal(physical.dflt_value!=null,col.hasDefault,`${name}.${col.name} default`);
       }
       const expectedPk=config.columns.filter(c=>c.primary).map(c=>c.name).concat(config.primaryKeys.flatMap(k=>k.columns.map(c=>c.name)));
@@ -112,7 +179,12 @@ test('all modeled tables, columns, PKs, FKs, nullability, checks and indexes mat
         assert.equal(p.table,getTableConfig(ref.foreignTable).name);assert.equal(p.to,ref.foreignColumns[0].name);assert.equal(p.on_delete,'RESTRICT');assert.equal(p.on_update,'RESTRICT');
       }
       const ddl=raw.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(name).sql;
-      for(const check of config.checks) assert.ok(ddl.includes(`"${check.name}"`),`${name} CHECK ${check.name}`);
+      // SQLite cannot add CHECK constraints to existing columns. Incremental
+      // migrations enforce those rules with triggers, so accept either physical
+      // representation while still requiring every modeled constraint by name.
+      const triggerDdl=raw.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger' AND tbl_name=?").all(name).map(row=>row.sql).join('\n');
+      const enforcementSql=`${ddl}\n${triggerDdl}`;
+      for(const check of config.checks) assert.ok(enforcementSql.includes(check.name),`${name} constraint ${check.name}`);
       const indexes=raw.prepare(`PRAGMA index_list("${name}")`).all();
       for(const index of config.indexes) assert.ok(indexes.some(i=>i.name===index.config.name&&Boolean(i.unique)===index.config.unique),`${name} INDEX ${index.config.name}`);
       // Verify every modeled field, not just agreement between two implementation files.
@@ -234,8 +306,8 @@ test('documents require typed FK target and content before availability',async t
   const {database}=await fixture(t),b=await base(database);
   const document=await database.transaction(system,db=>add(db,s.documentos,{nome_original:'referencia.pdf'}));
   await fail(()=>database.transaction(system,db=>db.insert(s.documentos).values({nome_original:'Inexistente.pdf',estado:'disponivel'})),/CHECK/);
-  await fail(()=>database.transaction(system,db=>db.insert(s.documento_vinculos).values({documento_id:document.id})),/CHECK/);
-  await database.transaction(system,db=>db.insert(s.documento_vinculos).values({documento_id:document.id,despesa_id:b.despesa.id}));
+  await fail(()=>database.transaction(system,db=>db.insert(s.documento_vinculos).values({documento_id:document.id,papel:'anexo'})),/CHECK/);
+  await database.transaction(system,db=>db.insert(s.documento_vinculos).values({documento_id:document.id,papel:'anexo',despesa_id:b.despesa.id}));
   await fail(()=>database.transaction(system,db=>db.delete(s.documentos).where(eq(s.documentos.id,document.id))),/Exclusao/);
 });
 test('audit is append-only, excludes credentials, rolls back with the original write',async t=>{

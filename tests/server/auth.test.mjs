@@ -90,9 +90,12 @@ test('logout revoga o access token atual', async () => {
   assert.equal(after.status, 401);
 });
 
-test('política de autorização: Master tem tudo e usuário depende de concessão explícita', () => {
+test('política de autorização: Master tem tudo, gestão de contas vem do nível e o resto de concessão explícita', () => {
   assert.equal(hasPermission('master', [], 'usuarios:criar'), true);
-  assert.equal(hasPermission('usuario', ['usuarios:criar'], 'usuarios:criar'), true);
+  assert.equal(hasPermission('gestor', [], 'usuarios:criar'), true);
+  assert.equal(hasPermission('gestor', [], 'usuarios:aprovar'), false);
+  assert.equal(hasPermission('usuario', ['usuarios:criar'], 'usuarios:criar'), false);
+  assert.equal(hasPermission('usuario', ['contratos:ler'], 'contratos:ler'), true);
   assert.equal(hasPermission('usuario', [], 'usuarios:criar'), false);
   assert.equal(hasPermission(null, [], 'usuarios:ler'), false);
 });

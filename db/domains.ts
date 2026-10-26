@@ -1,7 +1,7 @@
 /** Persisted codes. Presentation labels and computed settlement statuses stay out of the schema. */
 export const domains = {
   perfil: ['administrador'],
-  papelUsuario: ['master', 'usuario'],
+  papelUsuario: ['master', 'gestor', 'usuario'],
   usuarioStatus: ['pendente', 'ativo', 'rejeitado', 'inativo'],
   pessoa: ['PF', 'PJ'],
   imovel: ['edificio_comercial', 'centro_comercial', 'complexo_logistico', 'outro'],
@@ -22,5 +22,7 @@ export const domains = {
   diario: ['atualizacao', 'ocorrencia', 'pendencia', 'arquivo'],
   severidade: ['informativa', 'atencao', 'critica'],
   documento: ['referenciado', 'disponivel', 'retirado'],
+  documentoPapel: ['anexo', 'contrato_assinado', 'documento_suporte', 'comprovante', 'acordo'],
+  migracaoCategoria: ['sem_local', 'divergencia', 'dado_ausente', 'documento', 'qualidade_planilha'],
 } as const;
 export type DomainCode<K extends keyof typeof domains> = (typeof domains)[K][number];

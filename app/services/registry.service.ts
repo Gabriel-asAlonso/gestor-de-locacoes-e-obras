@@ -1,6 +1,7 @@
-import { createEmptyCategorizedDocuments, documentTypeLabel, fileExtension, type CategorizedDocuments, type LocalDocument, type RegistryDocumentTopicId } from '../local-documents';
+import { createEmptyCategorizedDocuments, documentTypeLabel, fileExtension, planDocumentSync, planPropertyDocumentSync, revokeDocumentUrls, type CategorizedDocuments, type LocalDocument, type RegistryDocumentTopicId } from '../local-documents';
 import type { WorkAttention, WorkCommitment, WorkInterventionType, WorkPriority, WorkRecord, WorkRisk, WorkStatus } from '../works-mocks';
 import type { WorkActivity, WorkActivityStatus, WorkContribution, WorkFinancialEntry, WorkJournalEntry, WorkPartner, WorkPendingItem, WorkSupplier, WorkSupplierStatus, WorkTeamAllocation } from '../work-detail-mocks';
+import { ApiError } from './api-client';
 import { apiClient } from './auth.service';
 
 type Collection<T> = { data: T[] };
@@ -18,6 +19,8 @@ type PropertyDto = {
   unidadesTotal: number; unidadesOcupadas: number;
 };
 type DocumentDto = { id: string; nome: string; mimeType: string; tamanho: number; topico: RegistryDocumentTopicId };
+type LinkedDocumentDto = Omit<DocumentDto, 'topico'> & { papel: string };
+export type LinkedDocumentKind = 'unidade' | 'locatario' | 'contrato' | 'cobranca' | 'cobranca_item' | 'recebimento' | 'negociacao' | 'despesa';
 
 export type PortfolioRecord = {
   databaseId: string; id: string; name: string; holder: string; document: string; properties: number; units: number; occupiedUnits: number;
@@ -321,13 +324,20 @@ function contractPayload(data: FormData, properties: PropertyRecord[], units: Un
   if (!tenant) throw new Error('Selecione um locatário válido.');
   const unidadeIds = data.getAll('contractUnits').map(String).map((code) => units.find((unit) => unit.id === code)?.databaseId).filter((id): id is string => Boolean(id));
   const rules = JSON.parse(String(data.get('contractRulesJson') ?? '[]')) as ContractChargeRuleShape[];
+  return {
+    imovelId: property.databaseId, locatarioId: tenant.databaseId, unidadeIds, ...contractTermsPayload(data),
+    encargos: rules.map((rule) => ({ nome: rule.name, natureza: (rule.name === 'Aluguel' ? 'aluguel' : 'encargo') as 'aluguel' | 'encargo', valorBase: rule.name === 'Aluguel' ? null : (rule.amount > 0 ? Number(rule.amount).toFixed(2) : null) })),
+  };
+}
+
+/** Contract terms shared by the creation wizard and the edit modal (same field names). */
+function contractTermsPayload(data: FormData) {
   const paymentLabel = String(data.get('contractPaymentMethod') ?? '').trim();
   const adjustmentIndex = String(data.get('contractAdjustmentIndex') ?? '').trim();
   const monthName = String(data.get('contractAdjustmentMonth') ?? '');
   const monthIndex = MONTH_NAMES.indexOf(monthName);
-  const decimalOrNull = (value: FormDataEntryValue | null) => { const raw = String(value ?? '').trim(); return raw && Number(raw) > 0 ? Number(raw).toFixed(2) : null; };
+  const decimalOrNull = (value: FormDataEntryValue | null) => { const raw = String(value ?? '').trim(); return raw && Number(raw) >= 0 ? Number(raw).toFixed(2) : null; };
   return {
-    imovelId: property.databaseId, locatarioId: tenant.databaseId, unidadeIds,
     inicio: String(data.get('contractStart') ?? ''), terminoPrevisto: String(data.get('contractEnd') ?? ''),
     aluguelMensal: (Number(data.get('contractRent')) || 0).toFixed(2), diaVencimento: Number(data.get('contractDueDay')) || 10,
     indiceReajuste: adjustmentIndex || null, mesReajuste: adjustmentIndex === 'Sem reajuste' ? null : monthIndex >= 0 ? monthIndex + 1 : null,
@@ -339,7 +349,6 @@ function contractPayload(data: FormData, properties: PropertyRecord[], units: Un
     canalEnvio: optional(data.get('contractDeliveryChannel')), garantiaTipo: optional(data.get('contractGuaranteeType')),
     garantiaDetalhe: optional(data.get('contractGuaranteeDetails')), regraPrimeiraCobranca: optional(data.get('contractFirstChargeRule')),
     nomeDocumento: optional(data.get('contractDocumentName')),
-    encargos: rules.map((rule) => ({ nome: rule.name, natureza: (rule.name === 'Aluguel' ? 'aluguel' : 'encargo') as 'aluguel' | 'encargo', valorBase: rule.name === 'Aluguel' ? null : (rule.amount > 0 ? Number(rule.amount).toFixed(2) : null) })),
   };
 }
 
@@ -482,6 +491,14 @@ const WORK_PRIORITY_CODE: Record<string, string> = { Baixa: 'baixa', 'Média': '
 const WORK_INTERVENTION: Record<string, WorkInterventionType> = { obra: 'Obra', reforma: 'Reforma', reparo: 'Reparo', manutencao: 'Manutenção', emergencia: 'Emergência' };
 const WORK_INTERVENTION_CODE: Record<string, string> = { Obra: 'obra', Reforma: 'reforma', Reparo: 'reparo', 'Manutenção': 'manutencao', 'Emergência': 'emergencia' };
 const WORK_RISK: Record<string, WorkRisk> = { dentro_prazo: 'Dentro do prazo', atencao: 'Atenção', em_atraso: 'Em atraso' };
+const WORK_MEMBER_ROLE: Record<string, string> = {
+  'Rafael Almeida': 'Engenheiro responsável',
+  'Carlos Mendes': 'Supervisor de campo',
+  'Marina Costa': 'Arquiteta',
+  'Patrícia Nunes': 'Coordenadora de obras',
+  'Lucas Rocha': 'Técnico de manutenção',
+  'Ana Beatriz Lima': 'Assistente operacional',
+};
 
 export const mapWork = (row: WorkDto): WorkRecord => ({
   databaseId: row.id, id: row.codigo, title: row.titulo, property: row.imovelNome, unit: row.unidadeNome ?? undefined,
@@ -556,13 +573,18 @@ export const mapAllocation = (row: AllocationDto): WorkTeamAllocation => ({
   databaseId: row.id, id: row.codigo, name: row.profissionalNome, role: row.funcao, startDateIso: row.inicio, endDateIso: row.termino,
   workMode: MODALIDADE[row.modalidade] ?? 'Horas', quantity: Number(row.quantidade), unitRate: Number(row.valorUnitario), activityIds: [],
 });
-export const mapWorkContract = (row: WorkContractDto): WorkSupplier => ({
-  databaseId: row.id, id: row.codigo, name: row.fornecedorNome, supplyType: FORNECIMENTO[row.tipoFornecimento] ?? 'Serviço', description: row.descricao,
-  contractedAmount: Number(row.valorContratado), paidAmount: Number(row.pago), status: row.statusDerivado as WorkSupplierStatus,
-  contractDateIso: row.dataContratacao, dueDateIso: row.vencimento, lastPaymentDateIso: row.dataUltimoPagamento ?? undefined,
-  notes: row.observacoes ?? undefined, documents: [],
-  payments: row.pagamentos.filter((payment) => !payment.estornoDeId).map((payment) => ({ id: payment.id, amount: Number(payment.valor), dateIso: payment.dataPagamento, note: payment.observacoes ?? undefined })),
-});
+export const mapWorkContract = (row: WorkContractDto): WorkSupplier => {
+  const reversedPaymentIds = new Set(row.pagamentos.filter((payment) => payment.estornoDeId).map((payment) => payment.estornoDeId));
+  const effectivePayments = row.pagamentos.filter((payment) => !payment.estornoDeId && !reversedPaymentIds.has(payment.id));
+  return {
+    databaseId: row.id, id: row.codigo, name: row.fornecedorNome, supplyType: FORNECIMENTO[row.tipoFornecimento] ?? 'Serviço', description: row.descricao,
+    contractedAmount: Number(row.valorContratado), paidAmount: Number(row.pago), status: row.statusDerivado as WorkSupplierStatus,
+    contractDateIso: row.dataContratacao, dueDateIso: row.vencimento,
+    lastPaymentDateIso: row.dataUltimoPagamento ?? effectivePayments.at(-1)?.dataPagamento,
+    notes: row.observacoes ?? undefined, documents: [],
+    payments: effectivePayments.map((payment) => ({ id: payment.id, amount: Number(payment.valor), dateIso: payment.dataPagamento, note: payment.observacoes ?? undefined })),
+  };
+};
 
 // Grupo 10: consultas financeiras e diário usam as linhas imutáveis já gravadas;
 // não existe tabela duplicada de "lançamentos financeiros".
@@ -635,6 +657,10 @@ async function fetchChargeBundle(databaseId: string): Promise<ChargeBundle> {
 }
 const toCents = (value: number) => Math.round(value * 100);
 
+function linkedDocumentPath(kind: Exclude<LinkedDocumentKind, 'cobranca_item'>) {
+  return ({ unidade: 'unidades', locatario: 'locatarios', contrato: 'contratos', cobranca: 'cobrancas', recebimento: 'recebimentos', negociacao: 'negociacoes', despesa: 'despesas' } as const)[kind];
+}
+
 export const registryService = {
   async listPortfolios(search = '') { const result = await apiClient.request<Collection<PortfolioDto>>(`/carteiras${search ? `?search=${encodeURIComponent(search)}` : ''}`); return result.data.map(mapPortfolio); },
   async savePortfolio(data: FormData, current?: PortfolioRecord | null) {
@@ -653,19 +679,98 @@ export const registryService = {
   async listPropertyDocuments(propertyId: string): Promise<CategorizedDocuments> {
     const result = await apiClient.request<Collection<DocumentDto>>(`/imoveis/${propertyId}/documentos`);
     const categorized = createEmptyCategorizedDocuments();
-    await Promise.all(result.data.map(async (row) => {
-      const blob = await apiClient.requestBlob(`/documentos/${row.id}/conteudo`);
-      const extension = fileExtension(row.nome);
-      const document: LocalDocument = { id: row.id, name: row.nome, extension, typeLabel: documentTypeLabel(extension), size: row.tamanho, objectUrl: URL.createObjectURL(blob) };
-      categorized[row.topico].push(document);
-    }));
-    return categorized;
+    const loaded: LocalDocument[] = [];
+    try {
+      for (const row of result.data) {
+        if (!(row.topico in categorized)) throw new Error(`Tópico documental desconhecido: ${row.topico}.`);
+        const blob = await apiClient.requestBlob(`/documentos/${row.id}/conteudo`);
+        const extension = fileExtension(row.nome);
+        const document: LocalDocument = { id: row.id, name: row.nome, extension, typeLabel: documentTypeLabel(extension), size: row.tamanho, objectUrl: URL.createObjectURL(blob) };
+        categorized[row.topico].push(document);
+        loaded.push(document);
+      }
+      return categorized;
+    } catch (error) {
+      revokeDocumentUrls(loaded);
+      throw error;
+    }
   },
   async uploadPropertyDocument(propertyId: string, topic: RegistryDocumentTopicId, file: File) {
     const body = new FormData(); body.set('topico', topic); body.set('arquivo', file);
     return apiClient.request<DocumentDto>(`/imoveis/${propertyId}/documentos`, { method: 'POST', body });
   },
   removePropertyDocument: (propertyId: string, documentId: string) => apiClient.request<void>(`/imoveis/${propertyId}/documentos/${documentId}`, { method: 'DELETE' }),
+  async syncPropertyDocuments(propertyId: string, current: CategorizedDocuments, next: CategorizedDocuments) {
+    const plan = planPropertyDocumentSync(current, next);
+    if (!plan.uploads.length && !plan.removals.length) return next;
+    const uploadedIds: string[] = [];
+    try {
+      for (const upload of plan.uploads) {
+        const uploaded = await this.uploadPropertyDocument(propertyId, upload.topic, upload.file);
+        uploadedIds.push(uploaded.id);
+      }
+    } catch (error) {
+      await Promise.allSettled(uploadedIds.map((id) => this.removePropertyDocument(propertyId, id)));
+      throw error;
+    }
+    try {
+      for (const document of plan.removals) {
+        try { await this.removePropertyDocument(propertyId, document.id); }
+        catch (error) { if (!(error instanceof ApiError && error.status === 404)) throw error; }
+      }
+    } catch (error) {
+      await Promise.allSettled(uploadedIds.map((id) => this.removePropertyDocument(propertyId, id)));
+      throw error;
+    }
+    return this.listPropertyDocuments(propertyId);
+  },
+  async listLinkedDocuments(kind: LinkedDocumentKind, id: string, chargeId?: string): Promise<LocalDocument[]> {
+    const path = kind === 'cobranca_item' ? `/cobrancas/${chargeId}/${'itens'}/${id}/documentos` : `/${linkedDocumentPath(kind)}/${id}/documentos`;
+    const result = await apiClient.request<Collection<LinkedDocumentDto>>(path);
+    const loaded: LocalDocument[] = [];
+    try {
+      for (const row of result.data) {
+        const blob = await apiClient.requestBlob(`/documentos/${row.id}/conteudo`);
+        const extension = fileExtension(row.nome);
+        const document: LocalDocument = { id: row.id, name: row.nome, extension, typeLabel: documentTypeLabel(extension), size: row.tamanho, objectUrl: URL.createObjectURL(blob) };
+        loaded.push(document);
+      }
+      return loaded;
+    } catch (error) {
+      revokeDocumentUrls(loaded);
+      throw error;
+    }
+  },
+  async uploadLinkedDocument(kind: LinkedDocumentKind, id: string, file: File, chargeId?: string) {
+    const body = new FormData(); body.set('arquivo', file);
+    const path = kind === 'cobranca_item' ? `/cobrancas/${chargeId}/${'itens'}/${id}/documentos` : `/${linkedDocumentPath(kind)}/${id}/documentos`;
+    return apiClient.request<LinkedDocumentDto>(path, { method: 'POST', body });
+  },
+  async removeLinkedDocument(kind: LinkedDocumentKind, id: string, documentId: string, chargeId?: string) {
+    const path = kind === 'cobranca_item' ? `/cobrancas/${chargeId}/${'itens'}/${id}/documentos/${documentId}` : `/${linkedDocumentPath(kind)}/${id}/documentos/${documentId}`;
+    return apiClient.request<void>(path, { method: 'DELETE' });
+  },
+  async syncLinkedDocuments(kind: LinkedDocumentKind, id: string, current: LocalDocument[], next: LocalDocument[], chargeId?: string) {
+    const plan = planDocumentSync(current, next);
+    if (!plan.uploads.length && !plan.removals.length) return next;
+    const uploadedIds: string[] = [];
+    try {
+      for (const upload of plan.uploads) uploadedIds.push((await this.uploadLinkedDocument(kind, id, upload.file, chargeId)).id);
+    } catch (error) {
+      await Promise.allSettled(uploadedIds.map((documentId) => this.removeLinkedDocument(kind, id, documentId, chargeId)));
+      throw error;
+    }
+    try {
+      for (const document of plan.removals) {
+        try { await this.removeLinkedDocument(kind, id, document.id, chargeId); }
+        catch (error) { if (!(error instanceof ApiError && error.status === 404)) throw error; }
+      }
+    } catch (error) {
+      await Promise.allSettled(uploadedIds.map((documentId) => this.removeLinkedDocument(kind, id, documentId, chargeId)));
+      throw error;
+    }
+    return this.listLinkedDocuments(kind, id, chargeId);
+  },
   async listUnits(search = '') { const result = await apiClient.request<Collection<UnitDto>>(`/unidades${search ? `?search=${encodeURIComponent(search)}` : ''}`); return result.data.map(mapUnit); },
   async getUnit(id: string) { return mapUnit(await apiClient.request<UnitDto>(`/unidades/${id}`)); },
   async saveUnit(data: FormData, properties: PropertyRecord[], current?: UnitRecord | null) {
@@ -692,6 +797,10 @@ export const registryService = {
     const row = await apiClient.request<ContractDto>('/contratos', { method: 'POST', body: JSON.stringify(contractPayload(data, properties, units, tenants)) });
     return mapContract(row);
   },
+  async updateContract(databaseId: string, data: FormData) {
+    const row = await apiClient.request<ContractDto>(`/contratos/${databaseId}`, { method: 'PATCH', body: JSON.stringify(contractTermsPayload(data)) });
+    return mapContract(row);
+  },
   async listCharges(search = ''): Promise<ChargeBundle[]> {
     const result = await apiClient.request<Collection<ChargeDto>>(`/cobrancas${search ? `?search=${encodeURIComponent(search)}` : ''}`);
     return result.data.map(chargeBundle);
@@ -700,7 +809,7 @@ export const registryService = {
   async saveCharge(data: FormData, contracts: ContractRecord[]): Promise<ChargeBundle> {
     return chargeBundle(await apiClient.request<ChargeDto>('/cobrancas', { method: 'POST', body: JSON.stringify(chargePayload(data, contracts)) }));
   },
-  async saveReceipt(charge: ChargeRecord, receipt: { amount: number; receiptDate: string; creditDate: string; discount: number; interest: number; paymentMethod: string; financialAccount: string; reference: string; thirdPartyPayer: string; proofName: string; note: string; allocations: Array<{ itemIndex: number; amount: number }> }): Promise<ChargeBundle> {
+  async saveReceipt(charge: ChargeRecord, receipt: { amount: number; receiptDate: string; creditDate: string; discount: number; interest: number; paymentMethod: string; financialAccount: string; reference: string; thirdPartyPayer: string; proofName: string; proofFile?: File; note: string; allocations: Array<{ itemIndex: number; amount: number }> }): Promise<ChargeBundle> {
     // Com acordo vigente o dinheiro liquida as parcelas (por vencimento); sem acordo, os itens da cobrança (D07).
     const alocacoes = charge.openParcels?.length
       ? (() => {
@@ -717,7 +826,7 @@ export const registryService = {
           .map((allocation) => ({ cobrancaItemId: charge.items[allocation.itemIndex]!.databaseId, valor: allocation.amount.toFixed(2) }));
     if (!alocacoes.length) throw new Error('Distribua o recebimento entre os itens da cobrança.');
     const valorCents = alocacoes.reduce((sum, allocation) => sum + toCents(Number(allocation.valor)), 0);
-    await apiClient.request<ReceiptDto>('/recebimentos', { method: 'POST', body: JSON.stringify({
+    const saved = await apiClient.request<ReceiptDto>('/recebimentos', { method: 'POST', body: JSON.stringify({
       cobrancaId: charge.databaseId, dataRecebimento: receipt.receiptDate, valor: (valorCents / 100).toFixed(2),
       dataCredito: receipt.creditDate || null, valorRecebido: receipt.amount.toFixed(2), desconto: receipt.discount.toFixed(2),
       acrescimo: receipt.interest.toFixed(2), formaPagamento: paymentToEnum(receipt.paymentMethod),
@@ -725,9 +834,10 @@ export const registryService = {
       pagadorDescricao: receipt.thirdPartyPayer || null, comprovanteNome: receipt.proofName || null,
       observacoes: receipt.note || null, alocacoes,
     }) });
+    if (receipt.proofFile) await this.uploadLinkedDocument('recebimento', saved.id, receipt.proofFile);
     return fetchChargeBundle(charge.databaseId);
   },
-  async saveNegotiation(charge: ChargeRecord, negotiation: { discount: number; surcharge: number; downPayment: number; downPaymentDueDate?: string; installmentCount: number; firstDueDate: string; reason: string; otherReason?: string; paymentMethod: string; contactName?: string; contactChannel?: string; surchargeBreakdown?: { fine: number; interest: number; correction: number }; agreementDocumentName?: string; notes: string }, existingDatabaseId?: string): Promise<ChargeBundle> {
+  async saveNegotiation(charge: ChargeRecord, negotiation: { discount: number; surcharge: number; downPayment: number; downPaymentDueDate?: string; installmentCount: number; firstDueDate: string; reason: string; otherReason?: string; paymentMethod: string; contactName?: string; contactChannel?: string; surchargeBreakdown?: { fine: number; interest: number; correction: number }; agreementDocumentName?: string; agreementDocumentFile?: File; notes: string }, existingDatabaseId?: string): Promise<ChargeBundle> {
     const body = {
       desconto: negotiation.discount.toFixed(2), acrescimo: negotiation.surcharge.toFixed(2), entradaPrevista: negotiation.downPayment.toFixed(2),
       entradaVencimento: negotiation.downPayment > 0 ? (negotiation.downPaymentDueDate || null) : null,
@@ -741,8 +851,10 @@ export const registryService = {
       contatoNome: negotiation.contactName?.trim() || null, contatoCanal: negotiation.contactChannel || null,
       documentoNome: negotiation.agreementDocumentName || null, observacoes: negotiation.notes?.trim() || null,
     };
-    if (existingDatabaseId) await apiClient.request<NegotiationDto>(`/negociacoes/${existingDatabaseId}/substituir`, { method: 'POST', body: JSON.stringify(body) });
-    else await apiClient.request<NegotiationDto>('/negociacoes', { method: 'POST', body: JSON.stringify({ cobrancaId: charge.databaseId, ...body }) });
+    const saved = existingDatabaseId
+      ? await apiClient.request<NegotiationDto>(`/negociacoes/${existingDatabaseId}/substituir`, { method: 'POST', body: JSON.stringify(body) })
+      : await apiClient.request<NegotiationDto>('/negociacoes', { method: 'POST', body: JSON.stringify({ cobrancaId: charge.databaseId, ...body }) });
+    if (negotiation.agreementDocumentFile) await this.uploadLinkedDocument('negociacao', saved.id, negotiation.agreementDocumentFile);
     return fetchChargeBundle(charge.databaseId);
   },
   async listSuppliers(search = ''): Promise<SupplierRecord[]> {
@@ -791,9 +903,34 @@ export const registryService = {
     const existingProf = professionals.find((professional) => professional.name.trim().toLowerCase() === work.manager.trim().toLowerCase());
     const responsavelProfissionalId = existingProf?.databaseId ?? (await apiClient.request<ProfessionalDto>('/profissionais', { method: 'POST', body: JSON.stringify({ nome: work.manager.trim() }) })).id;
     const core = workCore(work, properties, units, responsavelProfissionalId);
-    if (work.databaseId) return mapWork(await apiClient.request<WorkDto>(`/obras/${work.databaseId}`, { method: 'PATCH', body: JSON.stringify(core) }));
-    const estado = work.status === 'Em andamento' ? 'em_andamento' : 'planejada';
-    return mapWork(await apiClient.request<WorkDto>('/obras', { method: 'POST', body: JSON.stringify({ ...core, estado }) }));
+    const saved = work.databaseId
+      ? mapWork(await apiClient.request<WorkDto>(`/obras/${work.databaseId}`, { method: 'PATCH', body: JSON.stringify(core) }))
+      : mapWork(await apiClient.request<WorkDto>('/obras', { method: 'POST', body: JSON.stringify({ ...core, estado: work.status === 'Em andamento' ? 'em_andamento' : 'planejada' }) }));
+
+    // A seleção de "Equipe adicional" do cadastro precisa acompanhar a obra no banco.
+    // Quantidade 1 e valor zero representam apenas a alocação inicial; custos continuam
+    // sendo informados na aba Equipe, que é a fonte financeira oficial.
+    if (work.team !== undefined) {
+      const desiredNames = new Set(work.team.map((name) => name.trim()).filter(Boolean));
+      let current = await this.listTeam(saved.databaseId!);
+      for (const allocation of current.filter((item) => !desiredNames.has(item.name))) {
+        current = await this.removeAllocation(saved.databaseId!, allocation.databaseId!);
+      }
+      const currentNames = new Set(current.map((item) => item.name));
+      for (const name of desiredNames) {
+        if (currentNames.has(name)) continue;
+        current = await this.createAllocation(saved.databaseId!, {
+          name,
+          role: WORK_MEMBER_ROLE[name] ?? 'Equipe adicional',
+          startDateIso: work.startDateIso,
+          endDateIso: work.endDateIso,
+          workMode: 'Horas',
+          quantity: 1,
+          unitRate: 0,
+        }, professionals);
+      }
+    }
+    return saved;
   },
   async updateWorkProgress(work: WorkRecord, progress: number, proximaAtividade: string): Promise<WorkRecord> {
     return mapWork(await apiClient.request<WorkDto>(`/obras/${work.databaseId}/progresso`, { method: 'POST', body: JSON.stringify({ progressoPercentual: progress.toFixed(2), proximaAtividadeDescricao: proximaAtividade || null }) }));

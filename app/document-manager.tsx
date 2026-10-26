@@ -34,7 +34,7 @@ type DocumentCollectionProps = {
   emptyDescription?: string;
 };
 
-export function DocumentCollection({ documents, onRemove, emptyDescription = "Os arquivos ficarão disponíveis somente durante esta sessão." }: DocumentCollectionProps) {
+export function DocumentCollection({ documents, onRemove, emptyDescription = "Nenhum arquivo foi anexado a este registro." }: DocumentCollectionProps) {
   const headingId = useId();
   const images = documents.filter(isImageDocument);
   const files = documents.filter((document) => !isImageDocument(document));
@@ -208,7 +208,7 @@ export function CategorizedDocumentCollection({ documents }: { documents: Catego
           <span className="document-topic-chevron" aria-hidden="true" />
         </summary>
         <div className="document-topic-content document-topic-preview">
-          <DocumentCollection documents={topicDocuments} emptyDescription={`Nenhum arquivo em ${topic.label.toLocaleLowerCase("pt-BR")} nesta sessão.`} />
+          <DocumentCollection documents={topicDocuments} emptyDescription={`Nenhum arquivo em ${topic.label.toLocaleLowerCase("pt-BR")}.`} />
         </div>
       </details>;
     })}

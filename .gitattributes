@@ -1,0 +1,25 @@
+# Arquivos internos e específicos da estação nunca entram em pacotes gerados
+# com `git archive`. Arquivos ignorados pelo Git (.env, .data e dados da
+# migração) já ficam naturalmente fora do arquivo.
+/.claude export-ignore
+/.openai export-ignore
+/.vinext export-ignore
+/examples export-ignore
+/outputs export-ignore
+/work export-ignore
+/CLAUDE.md export-ignore
+/AUDITORIA-*.md export-ignore
+/VALIDACAO-*.md export-ignore
+/RELATORIO-*.md export-ignore
+/MAPEAMENTO-*.md export-ignore
+/PLANEJAMENTO-*.md export-ignore
+/MODELAGEM-*.md export-ignore
+/OBSERVABILIDADE-E-AUDITORIA.md export-ignore
+/RELEASE-CHECKLIST.md export-ignore
+/CONTRATO-DA-API-PARA-VALIDACAO.md export-ignore
+/IMPLEMENTACAO-*.md export-ignore
+/INTEGRACAO-MODULOS.md export-ignore
+/migracao/README.md export-ignore
+/scripts/seed-test-data.mjs export-ignore
+/scripts/seed-test-data-full.mjs export-ignore
+

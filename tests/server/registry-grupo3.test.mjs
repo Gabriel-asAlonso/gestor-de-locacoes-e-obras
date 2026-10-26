@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prepare, post, get, bearer, loginAs, ADMIN } from './setup.mjs';
+import { prepare, post, patch, get, bearer, loginAs, ADMIN } from './setup.mjs';
 
 const { app } = await prepare();
 const token = await loginAs(app, ADMIN);
@@ -74,4 +74,63 @@ test('contrato: lista e filtra por locatário (persistência)', async () => {
 test('contrato: sem autenticação devolve 401', async () => {
   const res = await get(app, '/api/contratos');
   assert.equal(res.status, 401);
+});
+
+test('contrato: edita condições (vigência, aluguel, garantia, multa, documento) sem tocar vínculos', async () => {
+  const contract = (await post(app, '/api/contratos', { ...contractBody, garantiaTipo: null, garantiaDetalhe: null, multaAtrasoPercentual: null }, auth)).body;
+  const res = await patch(app, `/api/contratos/${contract.id}`, {
+    inicio: '2026-03-01', terminoPrevisto: '2029-02-28', aluguelMensal: '3500.50', diaVencimento: 5, garantiaTipo: 'Caução', garantiaDetalhe: '3 aluguéis',
+    multaAtrasoPercentual: '10.00', nomeDocumento: 'contrato-assinado.pdf', mesReajuste: 3,
+  }, auth);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.inicio, '2026-03-01');
+  assert.equal(res.body.terminoPrevisto, '2029-02-28');
+  assert.equal(res.body.aluguelMensal, '3500.50');
+  assert.equal(res.body.diaVencimento, 5);
+  assert.equal(res.body.garantiaTipo, 'Caução');
+  assert.equal(res.body.multaAtrasoPercentual, '10.00');
+  assert.equal(res.body.nomeDocumento, 'contrato-assinado.pdf');
+  assert.equal(res.body.indiceReajuste, 'IPCA', 'campos não enviados ficam como estavam');
+  assert.equal(res.body.unidades.length, 2);
+  assert.equal(res.body.encargos.length, 2);
+  const cleared = await patch(app, `/api/contratos/${contract.id}`, { observacoes: null }, auth);
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.body.observacoes, null);
+});
+
+test('contrato: edição recusa vínculos, período invertido, aluguel zerado e corpo vazio', async () => {
+  const contract = (await post(app, '/api/contratos', contractBody, auth)).body;
+  assert.equal((await patch(app, `/api/contratos/${contract.id}`, { unidadeIds: [unitOther.id] }, auth)).status, 400);
+  assert.equal((await patch(app, `/api/contratos/${contract.id}`, { locatarioId: tenant.id }, auth)).status, 400);
+  assert.equal((await patch(app, `/api/contratos/${contract.id}`, { aluguelMensal: '0.00' }, auth)).status, 400);
+  assert.equal((await patch(app, `/api/contratos/${contract.id}`, {}, auth)).status, 400);
+  const inverted = await patch(app, `/api/contratos/${contract.id}`, { terminoPrevisto: '2025-12-31' }, auth);
+  assert.equal(inverted.status, 422);
+  assert.equal(inverted.body.error.code, 'REGRA_NEGOCIO');
+  assert.equal((await patch(app, '/api/contratos/00000000-0000-4000-8000-000000000000', { diaVencimento: 3 }, auth)).status, 404);
+});
+
+test('contrato: com cobrança emitida, a vigência precisa continuar cobrindo a competência', async () => {
+  const contract = (await post(app, '/api/contratos', contractBody, auth)).body;
+  const charge = await post(app, '/api/cobrancas', { contratoId: contract.id, competencia: '2026-04-01', itens: [{ ordem: 1, nome: 'Aluguel', natureza: 'aluguel', vencimento: '2026-04-10', valor: '3200.00' }] }, auth);
+  assert.equal(charge.status, 201, JSON.stringify(charge.body));
+  const late = await patch(app, `/api/contratos/${contract.id}`, { inicio: '2026-05-01' }, auth);
+  assert.equal(late.status, 422);
+  assert.match(late.body.error.message, /04\/2026/);
+  const early = await patch(app, `/api/contratos/${contract.id}`, { terminoPrevisto: '2026-03-31' }, auth);
+  assert.equal(early.status, 422);
+  const sameMonth = await patch(app, `/api/contratos/${contract.id}`, { inicio: '2026-04-15', aluguelMensal: '3300.00' }, auth);
+  assert.equal(sameMonth.status, 200, JSON.stringify(sameMonth.body));
+  const chargeAfter = await get(app, `/api/cobrancas/${charge.body.id}`, auth);
+  assert.equal(chargeAfter.body.total, '3200.00', 'cobrança emitida mantém o próprio valor');
+});
+
+test('contrato: editar exige a permissão contratos:editar', async () => {
+  const contract = (await post(app, '/api/contratos', contractBody, auth)).body;
+  const registration = await post(app, '/api/auth/register', { nome: 'Leitor de contratos', email: 'leitor-contratos@teste.com', senha: 'senha-usuario-1234' });
+  await app.request(`/api/users/${registration.body.id}/approve`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ permissoes: ['contratos:ler'] }) });
+  const reader = bearer((await post(app, '/api/auth/login', { email: 'leitor-contratos@teste.com', senha: 'senha-usuario-1234' })).body.token);
+  assert.equal((await get(app, `/api/contratos/${contract.id}`, reader)).status, 200);
+  assert.equal((await patch(app, `/api/contratos/${contract.id}`, { diaVencimento: 3 }, reader)).status, 403);
+  assert.equal((await patch(app, `/api/contratos/${contract.id}`, { diaVencimento: 3 })).status, 401);
 });

@@ -1,156 +1,40 @@
 # Locações e Recebíveis — Módulo 1
 
-> Estado atual: o aplicativo ativo é o front-end **React** em `app/` (vinext / Next + Cloudflare
-> Worker). A camada local de banco usa SQLite + Drizzle e foi implementada separadamente dos
-> mocks. Consulte [Implementação do banco de dados](IMPLEMENTACAO-BANCO-DE-DADOS.md) para
-> migrations, ambiente, testes e pendências, e o [Contrato da API](CONTRATO-DA-API-PARA-VALIDACAO.md)
-> para o plano de endpoints que substituirá os mocks. Requisito atual: Node.js >= 24.15.0.
-> As instruções de Vinext/Sites abaixo descrevem o fluxo ativo do front-end.
+Sistema para gestão de carteiras, imóveis, unidades, locatários, contratos, cobranças, recebimentos, despesas e obras. Os cadastros e operações são atendidos por uma API Hono com banco SQLite; a interface React consome essa API e aplica as permissões do usuário autenticado.
 
-Demonstração do primeiro módulo do sistema de gestão de locações, contratos,
-cobranças, recebimentos e obrigações financeiras.
+## Requisitos
 
-## Backend (API)
+- Node.js `>= 24.15.0`
+- npm
+- Espaço para dependências, banco local e arquivos enviados
 
-O login da interface agora usa a API real (não aceita mais as credenciais preenchidas da demonstração). Recuperação da sessão e logout estão integrados. **Os módulos de negócio ainda são demonstrativos**, explicitamente sinalizados nas telas. O estado da migração, divergências e bloqueios está em [Integração dos módulos](INTEGRACAO-MODULOS.md).
+## Instalação local
 
-A fundação do backend (config, banco, migrations, autenticação, usuários, perfis,
-permissões e tratamento de erros) fica em `server/` (Hono + Drizzle + SQLite via
-`node:sqlite`, JWT). Requer Node.js >= 24.15.0. Passos e detalhes completos em
-[Implementação do backend](IMPLEMENTACAO-BACKEND.md). A correlação de requisições,
-auditoria, sanitização, retenção e alertas está descrita em
-[Observabilidade e auditoria](OBSERVABILIDADE-E-AUDITORIA.md).
+1. Extraia o pacote e abra a pasta no terminal.
+2. Instale as dependências com `npm ci`.
+3. Crie a configuração local a partir de `.env.example` e defina os segredos JWT.
+4. Inicialize o banco com `npm run db:migrate` e crie o administrador com `npm run db:create-admin`.
+5. Em um terminal, inicie a API com `npm run api:dev`.
+6. Em outro, inicie a interface com `npm run dev` e abra o endereço informado (normalmente `http://localhost:5173`).
 
-```bash
-cp .env.example .env          # defina JWT_SECRET e JWT_REFRESH_SECRET (>= 32 chars)
-npm run db:migrate            # cria o schema do zero
-npm run db:create-admin       # ADMIN_EMAIL=... ADMIN_PASSWORD=... (admin inicial)
-npm run api:dev               # inicia a API em desenvolvimento
-npm run api:test              # testes da infraestrutura do backend
-```
+O front encaminha chamadas `/api` para `http://127.0.0.1:3001` no desenvolvimento. Em produção, publique a API Node/SQLite separadamente do front e configure `NEXT_PUBLIC_API_URL` ou um proxy reverso para `/api`.
 
-Em outro terminal, execute `npm run dev`. O front encaminha `/api` para `http://127.0.0.1:3001` no desenvolvimento (`API_PROXY_TARGET`). Para homologação/produção, configure `NEXT_PUBLIC_API_URL` no build ou encaminhe `/api` pelo proxy do ambiente. **O Worker do front não hospeda a API Node/SQLite.**
+## Operação e dados
 
-No PowerShell, use `Copy-Item .env.example .env` no lugar de `cp` e preencha os segredos e o administrador no arquivo local. Nenhum administrador de teste é criado no banco da aplicação. Instalações existentes devem executar `npm run db:migrate` para a revogação persistente de sessões; tokens antigos exigem novo login.
+- Migrations e uploads pertencem à instalação local e não devem ser versionados nem compartilhados junto do código.
+- A pré-importação é aditiva: registros provisórios permanecem disponíveis para complementação no sistema e não são excluídos automaticamente.
+- Arquivos de imóveis, unidades, locatários, contratos, cobranças, itens, recebimentos, negociações e despesas são persistidos pelo servidor. Arquivos ligados a uma obra podem ser incluídos no Diário da obra.
+- O sistema não cria usuários de teste nem dados operacionais fictícios durante a instalação.
 
-Verificações específicas: `npm run typecheck:frontend`, `npm run api:typecheck`, `npm run db:typecheck`, `npm run api:test`, `npm run test:client` e `npm run test:db`. No Windows, o build pode ser executado com `node node_modules/vinext/dist/cli.js build`; os wrappers `build`/`lint` originais usam ferramentas Bash/Linux.
+## Verificações
 
-## Escopo funcional desta demonstração
+- `npm run api:test` — testes da API e persistência em bancos temporários
+- `npm run test:client` — testes de serviços do cliente
+- `npm run test:db` — migrations e integridade do banco
+- `npm run typecheck:frontend` e `npm run api:typecheck` — validação TypeScript
 
-O Módulo 1 trabalha somente com dados fictícios e operações demonstrativas. A
-área **Despesas** inclui cadastro, consulta, busca, filtros por categoria e status,
-alteração de status, indicadores essenciais e visualização de detalhes. A forma
-de pagamento não é exibida porque esse campo não faz parte da
-documentação disponível para esta etapa.
+Em Windows, os wrappers `npm run build` e `npm run lint` dependem de Bash/WSL. Para validar o build localmente sem Bash, use `node node_modules/vite/bin/vite.js build`.
 
-Permanecem fora do escopo automações financeiras avançadas, conciliação,
-integrações bancárias, projeções e recursos previstos para módulos futuros.
+## Entrega
 
-## Base técnica
-
-A clean full-stack starter running on
-[vinext](https://github.com/cloudflare/vinext), with optional Cloudflare D1 and
-Drizzle support.
-
-## Prerequisites
-
-- Node.js `>=24.15.0`
-- Linux with `flock`, `curl`, and GNU `timeout`
-
-## Sites Lifecycle
-
-The Sites lifecycle CLI runs the locked dependency install before returning this checkout. Edit the source under `app/`, then checkpoint when a coherent milestone is ready to inspect or share. The remote Sites builder runs `npm run build` against the pushed commit. Do not repeat install or build as a normal pre-checkpoint step.
-
-This starter does not use `wrangler.jsonc`.
-
-`install:ci` is intentionally a single, non-retrying `npm ci`. It refuses a concurrent install for the same project, consumes a matching image-seeded npm cache with `--prefer-offline` while retaining registry fallback for a missing cache object, otherwise downloads and verifies the complete vinext tarball recorded in `package-lock.json`, limits npm to one socket, and terminates a stalled install. `build` applies a short timeout and then validates the Sites artifact. These helpers target Linux and use GNU `timeout`; they are not native macOS scripts.
-
-Scripts that need writable project-scoped home, npm, XDG, and temporary paths use `scripts/sites-env.sh`. The `dev` and `start` scripts honor the caller's runtime environment and keep Wrangler logs inside the checkout. The generated `.sites-runtime/` directory is disposable and ignored by Git.
-
-## Included Shape
-
-- edit site code under `app/`
-- `app/chatgpt-auth.ts` provides optional dispatch-owned ChatGPT sign-in helpers
-- `.openai/hosting.json` declares optional Sites D1 and R2 bindings
-- `vite.config.ts` simulates declared bindings for local development
-- `db/` contains the local SQLite + Drizzle persistence layer (schema, migrations, seed)
-- `drizzle.config.ts` supports local migration generation when needed
-- `examples/d1/` contains an optional D1 example surface
-
-## Workspace Auth Headers
-
-OpenAI workspace sites can read the current user's email from
-`oai-authenticated-user-email`.
-
-SIWC-authenticated workspace sites may also receive
-`oai-authenticated-user-full-name` when the user's SIWC profile has a non-empty
-`name` claim. The full-name value is percent-encoded UTF-8 and is accompanied by
-`oai-authenticated-user-full-name-encoding: percent-encoded-utf-8`.
-
-Treat the full name as optional and fall back to email when it is absent:
-
-```tsx
-import { headers } from "next/headers";
-
-export default async function Home() {
-  const requestHeaders = await headers();
-  const email = requestHeaders.get("oai-authenticated-user-email");
-  const encodedFullName = requestHeaders.get("oai-authenticated-user-full-name");
-  const fullName =
-    encodedFullName &&
-    requestHeaders.get("oai-authenticated-user-full-name-encoding") ===
-      "percent-encoded-utf-8"
-      ? decodeURIComponent(encodedFullName)
-      : null;
-
-  const displayName = fullName ?? email;
-  // ...
-}
-```
-
-## Optional Dispatch-Owned ChatGPT Sign-In
-
-Import the ready-to-use helpers from `app/chatgpt-auth.ts` when the site needs
-optional or required ChatGPT sign-in:
-
-- Use `getChatGPTUser()` for optional signed-in UI.
-- Use `requireChatGPTUser(returnTo)` for server-rendered pages that should send
-  anonymous visitors through Sign in with ChatGPT.
-- Use `chatGPTSignInPath(returnTo)` and `chatGPTSignOutPath(returnTo)` for
-  browser links or actions.
-- Pass a same-origin relative `returnTo` path for the destination after sign-in
-  or sign-out. The helper validates and safely encodes it.
-- Mark protected pages with `export const dynamic = "force-dynamic"` because
-  they depend on per-request identity headers.
-
-Dispatch owns `/signin-with-chatgpt`, `/signout-with-chatgpt`, `/callback`, the
-OAuth cookies, and identity header injection. Do not implement app routes for
-those reserved paths. Routes that do not import and call the helper remain
-anonymous-compatible.
-
-SIWC establishes identity only; it does not prove workspace membership. Use the
-Sites hosting platform's access policy controls for workspace-wide restrictions,
-or enforce explicit server-side membership or allowlist checks.
-
-Use SIWC for account pages, user-specific dashboards, saved records, and write
-actions tied to the current ChatGPT user. Leave public content anonymous.
-
-## Diagnostic Commands
-
-- `npm run install:ci`: perform the one bounded lockfile install
-- `npm run dev`: start the Vite/Vinext development server
-- `npm run build`: build and validate the deployable Sites artifact
-- `npm run start`: start the built Vinext application
-- `npm test`: build, validate, and verify the rendered development-preview metadata
-- `npm run validate:artifact`: recheck an existing artifact's manifest and ESM `default.fetch` export
-- `npm run db:migrate`: apply the local database migrations (see the DB implementation doc)
-- `npm run db:generate`: generate Drizzle migrations after schema changes
-
-Use build and validation commands for targeted diagnosis after a remote failure, not as part of the normal checkpoint path.
-
-The timeout defaults can be overridden for a controlled canary with `SITES_INSTALL_TIMEOUT`, `SITES_INSTALL_KILL_AFTER`, `SITES_BUILD_TIMEOUT`, and `SITES_BUILD_KILL_AFTER`. A timeout fails the command; the helpers never retry an unchanged install or build.
-
-## Learn More
-
-- [vinext Documentation](https://github.com/cloudflare/vinext)
-- [Drizzle D1 Guide](https://orm.drizzle.team/docs/get-started/d1-new)
+O pacote de entrega é criado somente com a árvore Git limpa por `npm run release:package`. Ele é gerado a partir do commit atual e não inclui banco local, uploads, dados de pré-importação, dependências, arquivos de ambiente ou materiais internos de auditoria.

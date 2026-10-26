@@ -5,6 +5,7 @@ import { createContext, FormEvent, useCallback, useContext, useEffect, useMemo, 
 import {
   ArrowDownToLine,
   ArrowRight,
+  ArrowRightLeft,
   Info,
   ArrowUpDown,
   AtSign,
@@ -81,18 +82,19 @@ import {
   type ChargeNegotiation,
   type NegotiationTerms,
 } from "./charge-negotiation";
-import { PartialJournalUploadError, registryService, type AgencyRecord, type CategoryRecord, type ChargeBundle, type ChargeItemRecord, type ChargeRecord, type ContractRecord, type ExpenseRecord, type PortfolioRecord, type ProfessionalRecord, type PropertyRecord, type SupplierRecord, type TenantRecord, type UnitRecord, type WorkFinanceRecord, type WorkPanelRecord } from "./services/registry.service";
-import { CategorizedDocumentManager, DocumentCollection, DocumentManager } from "./document-manager";
+import { PartialJournalUploadError, registryService, type AgencyRecord, type CategoryRecord, type ChargeBundle, type ChargeItemRecord, type ChargeRecord, type ContractRecord, type ExpenseRecord, type LinkedDocumentKind, type PortfolioRecord, type ProfessionalRecord, type PropertyRecord, type SupplierRecord, type TenantRecord, type UnitRecord, type WorkFinanceRecord, type WorkPanelRecord } from "./services/registry.service";
+import { CategorizedDocumentCollection, CategorizedDocumentManager, DocumentCollection, DocumentManager } from "./document-manager";
 import { FileField } from "./file-field";
 import { ConfirmDialog, useDiscardGuard, type ConfirmPrompt } from "./confirm-dialog";
 import { ModalPortal } from "./modal-portal";
 import { LoginView } from "./components/auth/login-view";
 import { AccessManagementPage } from "./components/access-management/access-management-page";
 import { LogsPage } from "./components/logs/logs-page";
-import type { AccessUser } from "./components/access-management/access-management.types";
+import { MigrationsPage } from "./components/migrations/migrations-page";
+import { MissingDataBadge, MissingDataNotice, RecordGapsProvider, useIncompleteFirst, withoutPlaceholder } from "./components/migrations/record-gaps";
 import { SessionGate } from "./session-gate";
 import type { SessionInfo } from "./services/api-client";
-import { userAccessService } from "./services/user-access.service";
+import { userAccessService, type ListedUser } from "./services/user-access.service";
 import { reportClientError } from "./services/client-observability";
 import {
   createEmptyCategorizedDocuments,
@@ -112,28 +114,39 @@ import {
 type Status = "Vencida" | "Em aberto" | "Próxima" | "Parcial" | "Negociada" | "Recebida";
 type ExpenseStatus = "Pendente" | "Pago" | "Vencido";
 type AppModule = "Módulo 1" | "Módulo 2";
-type Page = "Visão geral" | "Carteiras" | "Imóveis" | "Unidades" | "Locatários" | "Contratos" | "Cobranças" | "Despesas" | "Obras" | "Nova obra" | "Detalhe da obra" | "Usuários e acessos" | "Logs e auditoria";
+type Page = "Visão geral" | "Carteiras" | "Imóveis" | "Unidades" | "Locatários" | "Contratos" | "Cobranças" | "Despesas" | "Obras" | "Nova obra" | "Detalhe da obra" | "Usuários e permissões" | "Logs e auditoria" | "Migrações";
 const MODULE_LABEL: Record<AppModule, string> = { "Módulo 1": "Locações", "Módulo 2": "Obras" };
 const PAGE_AREA: Partial<Record<Page, string>> = {
   Carteiras: "Estrutura", Imóveis: "Estrutura", Unidades: "Estrutura", Locatários: "Estrutura",
   Contratos: "Locação", Cobranças: "Locação", Despesas: "Financeiro",
   "Nova obra": "Obras", "Detalhe da obra": "Obras",
-  "Usuários e acessos": "Administração",
+  "Usuários e permissões": "Administração",
   "Logs e auditoria": "Administração",
+  "Migrações": "Administração",
 };
 const PAGE_VIEW_PERMISSION: Partial<Record<Page, string>> = {
   Carteiras: 'carteiras:ler', Imóveis: 'imoveis:ler', Unidades: 'unidades:ler', Locatários: 'locatarios:ler',
   Contratos: 'contratos:ler', Cobranças: 'cobrancas:ler', Despesas: 'despesas:ler', Obras: 'obras:ler',
-  'Nova obra': 'obras:criar', 'Detalhe da obra': 'obras:ler', 'Usuários e acessos': 'usuarios:ler', 'Logs e auditoria': 'logs:auditoria:ler',
+  'Nova obra': 'obras:criar', 'Detalhe da obra': 'obras:ler', 'Usuários e permissões': 'usuarios:ler', 'Logs e auditoria': 'logs:auditoria:ler',
+  'Migrações': 'migracoes:ler',
 };
+const ADMINISTRATION_PAGES: Page[] = ["Usuários e permissões", "Logs e auditoria", "Migrações"];
 const MODULE_ONE_READ_PERMISSIONS = ['painel:ler', 'carteiras:ler', 'imoveis:ler', 'unidades:ler', 'locatarios:ler', 'contratos:ler', 'cobrancas:ler', 'despesas:ler'];
 const breadcrumbTrail = (module: AppModule, page: Page) =>
-  (page === "Usuários e acessos" || page === "Logs e auditoria" ? ["Administração", page] : [MODULE_LABEL[module], PAGE_AREA[page], page])
+  (ADMINISTRATION_PAGES.includes(page) ? ["Administração", page] : [MODULE_LABEL[module], PAGE_AREA[page], page])
     .filter((segment, index, list): segment is string => Boolean(segment) && segment !== list[index - 1]);
 type FormKind = "portfolio" | "property" | "unit" | "tenant" | "contract" | "charge" | "expense" | null;
 type ContentState = "ready" | "loading" | "error";
 type ToastMessage = { message: string; reference: string } | null;
-type FormDocuments = LocalDocument[] | CategorizedDocuments;
+type PendingLinkedUploads = {
+  contractFiles?: File[];
+  chargeFiles?: File[];
+  chargeItemFiles?: Record<number, File[]>;
+  expenseFiles?: File[];
+};
+type FormDocuments = LocalDocument[] | CategorizedDocuments | PendingLinkedUploads;
+const isCategorizedDocuments = (documents: FormDocuments): documents is CategorizedDocuments =>
+  !Array.isArray(documents) && 'property-contract' in documents;
 type WorkFormDraft = {
   interventionType: WorkInterventionType;
   title: string;
@@ -212,6 +225,7 @@ type ReceiptDraft = {
   reference: string;
   thirdPartyPayer: string;
   proofName: string;
+  proofFile?: File;
   note: string;
   allocations: ReceiptAllocation[];
 };
@@ -546,7 +560,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
   const initialModule: AppModule = canUseModuleOne || !canUseModuleTwo ? 'Módulo 1' : 'Módulo 2';
   const initialPage: Page = sessionPermissionSet.has('painel:ler') ? 'Visão geral'
     : canUseModuleTwo ? 'Obras'
-      : sessionPermissionSet.has('usuarios:ler') ? 'Usuários e acessos'
+      : sessionPermissionSet.has('usuarios:ler') ? 'Usuários e permissões'
         : sessionPermissionSet.has('logs:auditoria:ler') ? 'Logs e auditoria'
         : (Object.entries(PAGE_VIEW_PERMISSION).find(([, permission]) => sessionPermissionSet.has(permission))?.[0] as Page | undefined) ?? 'Visão geral';
   const [activeModule, setActiveModule] = useState<AppModule>(initialModule);
@@ -558,6 +572,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
   const [selectedCharge, setSelectedCharge] = useState<Charge | null>(null);
   const [negotiationOpen, setNegotiationOpen] = useState(false);
   const [selectedContract, setSelectedContract] = useState<Contract | null>(null);
+  const [editingContract, setEditingContract] = useState<Contract | null>(null);
   const [selectedExpense, setSelectedExpense] = useState<Expense | null>(null);
   const [registryDetail, setRegistryDetail] = useState<RegistryDetail | null>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
@@ -582,12 +597,14 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
   const documentsByOwnerRef = useRef(documentsByOwner);
   const [categorizedDocumentsByOwner, setCategorizedDocumentsByOwner] = useState<Record<string, CategorizedDocuments>>({});
   const categorizedDocumentsByOwnerRef = useRef(categorizedDocumentsByOwner);
+  const [registryDocumentsState, setRegistryDocumentsState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const registryDocumentsRequestRef = useRef(0);
   const [expenseRecords, setExpenseRecords] = useState<Expense[]>([]);
   const [supplierRecords, setSupplierRecords] = useState<SupplierRecord[]>([]);
   const [categoryRecords, setCategoryRecords] = useState<CategoryRecord[]>([]);
   const [workRecordState, setWorkRecordState] = useState<WorkRecord[]>([]);
   const [professionalRecords, setProfessionalRecords] = useState<ProfessionalRecord[]>([]);
-  const [accessUsers, setAccessUsers] = useState<AccessUser[]>([]);
+  const [accessUsers, setAccessUsers] = useState<ListedUser[]>([]);
   const [accessUsersLoading, setAccessUsersLoading] = useState(false);
   const [accessUsersError, setAccessUsersError] = useState("");
   const [workTeamsById, setWorkTeamsById] = useState<Record<string, WorkTeamAllocation[]>>({});
@@ -609,14 +626,20 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [overlayNavigation, setOverlayNavigation] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
-  const canViewAccessManagement = session.permissoes.includes("usuarios:ler");
+  // Account management is structural: only Master and Gestor reach it (the API enforces the same rule).
+  const isAccountManager = session.usuario.perfilCodigo === 'master' || session.usuario.perfilCodigo === 'gestor';
+  const canViewAccessManagement = isAccountManager && session.permissoes.includes("usuarios:ler");
   const canViewLogs = session.permissoes.includes('logs:auditoria:ler');
   const canViewTechnicalLogs = session.permissoes.includes('logs:tecnicos:ler');
+  const canViewMigrations = session.permissoes.includes('migracoes:ler');
+  const canResolveMigrations = session.permissoes.includes('migracoes:resolver');
+  const canEditContracts = session.permissoes.includes('contratos:editar');
   const canViewPage = useCallback((target: Page, module: AppModule = activeModule) => {
     if (target === 'Visão geral') return module === 'Módulo 2' ? canUseModuleTwo : sessionPermissionSet.has('painel:ler');
+    if (target === 'Usuários e permissões' && !isAccountManager) return false;
     const permission = PAGE_VIEW_PERMISSION[target];
     return !permission || sessionPermissionSet.has(permission);
-  }, [activeModule, canUseModuleTwo, sessionPermissionSet]);
+  }, [activeModule, canUseModuleTwo, isAccountManager, sessionPermissionSet]);
 
   const loadAccessUsers = useCallback(async () => {
     if (!canViewAccessManagement) return;
@@ -804,10 +827,16 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     setWorkFormOrigin("Obras");
     changePage("Nova obra");
   };
-  const beginEditWork = (work: WorkRecord) => {
-    setEditingWork(work);
-    setWorkFormOrigin(page === "Detalhe da obra" ? "Detalhe da obra" : "Obras");
-    changePage("Nova obra");
+  const beginEditWork = async (work: WorkRecord) => {
+    try {
+      const team = workTeamsById[work.id] ?? (work.databaseId ? await registryService.listTeam(work.databaseId) : []);
+      setWorkTeamsById((current) => ({ ...current, [work.id]: team }));
+      setEditingWork({ ...work, team: team.map((member) => member.name) });
+      setWorkFormOrigin(page === "Detalhe da obra" ? "Detalhe da obra" : "Obras");
+      changePage("Nova obra");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Não foi possível carregar a equipe da obra.", "erro");
+    }
   };
   const leaveWorkForm = () => {
     setEditingWork(null);
@@ -895,13 +924,55 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
       notify(error instanceof Error ? error.message : "Não foi possível registrar a negociação.", "erro");
     }
   };
-  const persistOwnerDocuments = (ownerId: string, documents?: FormDocuments) => {
-    if (!documents || !Array.isArray(documents)) return;
+  const replaceOwnerDocuments = (ownerId: string, documents: LocalDocument[]) => {
     setDocumentsByOwner((current) => {
-      const retainedIds = new Set(documents.map((document) => document.id));
-      revokeDocumentUrls((current[ownerId] ?? []).filter((document) => !retainedIds.has(document.id)));
+      const retainedUrls = new Set(documents.map((document) => document.objectUrl));
+      revokeDocumentUrls((current[ownerId] ?? []).filter((document) => !retainedUrls.has(document.objectUrl)));
       return { ...current, [ownerId]: documents };
     });
+  };
+  const replacePropertyDocuments = (ownerId: string, nextDocuments: CategorizedDocuments, transientDocuments: LocalDocument[] = []) => {
+    setCategorizedDocumentsByOwner((current) => {
+      const retainedUrls = new Set(flattenCategorizedDocuments(nextDocuments).map((document) => document.objectUrl));
+      const previous = current[ownerId] ? flattenCategorizedDocuments(current[ownerId]) : [];
+      const obsolete = new Map([...previous, ...transientDocuments]
+        .filter((document) => !retainedUrls.has(document.objectUrl))
+        .map((document) => [document.objectUrl, document]));
+      revokeDocumentUrls([...obsolete.values()]);
+      return { ...current, [ownerId]: nextDocuments };
+    });
+  };
+  const openRegistryRecord = async (detail: RegistryDetail) => {
+    const requestId = ++registryDocumentsRequestRef.current;
+    setRegistryDetail(detail);
+    setRegistryDocumentsState("loading");
+    try {
+      if (detail.kind === "property") {
+        const loaded = await registryService.listPropertyDocuments(detail.record.databaseId);
+        replacePropertyDocuments(detail.record.id, loaded);
+      } else {
+        const kind: LinkedDocumentKind = detail.kind === 'unit' ? 'unidade' : 'locatario';
+        replaceOwnerDocuments(detail.record.id, await registryService.listLinkedDocuments(kind, detail.record.databaseId));
+      }
+      if (registryDocumentsRequestRef.current === requestId) setRegistryDocumentsState("ready");
+    } catch (error) {
+      reportClientError(error, "FRONTEND_PROPERTY_DOCUMENTS_LOAD_FAILED", { propertyId: detail.record.databaseId });
+      if (registryDocumentsRequestRef.current === requestId) {
+        setRegistryDocumentsState("error");
+        notify(error instanceof Error ? error.message : "Não foi possível carregar os documentos do imóvel.", "erro");
+      }
+    }
+  };
+  const beginRegistryEdit = async (detail: Exclude<RegistryDetail, { kind: 'property' }>) => {
+    try {
+      const kind: LinkedDocumentKind = detail.kind === 'unit' ? 'unidade' : 'locatario';
+      replaceOwnerDocuments(detail.record.id, await registryService.listLinkedDocuments(kind, detail.record.databaseId));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Não foi possível carregar os documentos do cadastro.', 'erro');
+      return;
+    }
+    if (detail.kind === 'unit') setEditingUnit(detail.record); else setEditingTenant(detail.record);
+    setForm(detail.kind);
   };
   const saveForm = async (data: FormData, documents?: FormDocuments) => {
     // Grupo 2 — unidades e locatários são persistidos via API. Erros sobem para o formulário.
@@ -909,7 +980,10 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
       const editing = editingUnit;
       const saved = await registryService.saveUnit(data, propertyRecords, editing);
       setUnitRecords((records) => editing ? records.map((record) => record.databaseId === saved.databaseId ? saved : record) : [...records, saved]);
-      persistOwnerDocuments(saved.id, documents);
+      if (documents && Array.isArray(documents)) {
+        try { replaceOwnerDocuments(saved.id, await registryService.syncLinkedDocuments('unidade', saved.databaseId, documentsByOwner[saved.id] ?? [], documents)); }
+        catch (error) { setEditingUnit(saved); throw new Error(`A unidade foi salva, mas os documentos não foram atualizados: ${error instanceof Error ? error.message : 'falha não identificada'}`); }
+      }
       setForm(null); setEditingUnit(null);
       notify(editing ? "Unidade atualizada com sucesso." : "Unidade criada com sucesso.", saved.id);
       return;
@@ -922,7 +996,10 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
         setContractRecords((records) => records.map((record) => record.tenant === editing.name ? { ...record, tenant: saved.name } : record));
         setChargeRecords((records) => records.map((record) => record.tenant === editing.name ? { ...record, tenant: saved.name } : record));
       }
-      persistOwnerDocuments(saved.id, documents);
+      if (documents && Array.isArray(documents)) {
+        try { replaceOwnerDocuments(saved.id, await registryService.syncLinkedDocuments('locatario', saved.databaseId, documentsByOwner[saved.id] ?? [], documents)); }
+        catch (error) { setEditingTenant(saved); throw new Error(`O locatário foi salvo, mas os documentos não foram atualizados: ${error instanceof Error ? error.message : 'falha não identificada'}`); }
+      }
       setForm(null); setEditingTenant(null);
       notify(editing ? "Locatário atualizado com sucesso." : "Locatário criado com sucesso.", saved.id);
       return;
@@ -930,6 +1007,11 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     if (form === "contract") {
       const saved = await registryService.saveContract(data, propertyRecords, unitRecords, tenantRecords);
       setContractRecords((records) => [...records, saved]);
+      const uploads = documents && !Array.isArray(documents) && 'contractFiles' in documents ? documents.contractFiles ?? [] : [];
+      if (uploads.length) {
+        try { await Promise.all(uploads.map((file) => registryService.uploadLinkedDocument('contrato', saved.databaseId, file))); }
+        catch (error) { throw new Error(`O contrato foi salvo, mas o instrumento não pôde ser enviado: ${error instanceof Error ? error.message : 'falha não identificada'}`); }
+      }
       setForm(null);
       notify("Contrato criado e vinculado às unidades.", saved.id);
       return;
@@ -937,6 +1019,16 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     if (form === "charge") {
       const bundle = await registryService.saveCharge(data, contractRecords);
       setChargeRecords((records) => [...records, bundle.charge]);
+      const uploads = documents && !Array.isArray(documents) && 'chargeItemFiles' in documents ? documents.chargeItemFiles ?? {} : {};
+      const chargeFiles = documents && !Array.isArray(documents) && 'chargeFiles' in documents ? documents.chargeFiles ?? [] : [];
+      try {
+        await Promise.all([...chargeFiles.map((file) => registryService.uploadLinkedDocument('cobranca', bundle.charge.databaseId, file)), ...Object.entries(uploads).flatMap(([itemIndex, files]) => {
+          const item = bundle.charge.items[Number(itemIndex)];
+          return item ? files.map((file) => registryService.uploadLinkedDocument('cobranca_item', item.databaseId, file, bundle.charge.databaseId)) : [];
+        })]);
+      } catch (error) {
+        throw new Error(`A cobrança foi salva, mas um documento de suporte não pôde ser enviado: ${error instanceof Error ? error.message : 'falha não identificada'}`);
+      }
       if (bundle.negotiation) setNegotiationsByCharge((current) => ({ ...current, [bundle.charge.id]: bundle.negotiation! }));
       setReceiptsByCharge((current) => ({ ...current, [bundle.charge.id]: bundle.receipts }));
       setForm(null); setChargeSourceContract(null);
@@ -946,6 +1038,11 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     if (form === "expense") {
       const saved = await registryService.saveExpense(data, categoryRecords, supplierRecords);
       setExpenseRecords((records) => [saved, ...records]);
+      const uploads = documents && !Array.isArray(documents) && 'expenseFiles' in documents ? documents.expenseFiles ?? [] : [];
+      if (uploads.length) {
+        try { await Promise.all(uploads.map((file) => registryService.uploadLinkedDocument('despesa', saved.databaseId, file))); }
+        catch (error) { throw new Error(`A despesa foi salva, mas o anexo não pôde ser enviado: ${error instanceof Error ? error.message : 'falha não identificada'}`); }
+      }
       // O fornecedor pode ter sido criado agora; recarrega a lista para o datalist refletir.
       void registryService.listSuppliers().then(setSupplierRecords).catch((error) => reportClientError(error, 'FRONTEND_BACKGROUND_REFRESH_FAILED', { resource: 'suppliers' }));
       setForm(null);
@@ -962,20 +1059,22 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
       return;
     }
     if (form === "property") {
-      // Grupo 1 — imóveis persistidos via API; documentos categorizados seguem locais (D16).
       const editing = editingProperty;
       const saved = await registryService.saveProperty(data, portfolioRecords, editing);
       setPropertyRecords((records) => editing ? records.map((record) => record.databaseId === saved.databaseId ? saved : record) : [...records, saved]);
-      if (documents && !Array.isArray(documents)) {
-        setCategorizedDocumentsByOwner((current) => {
-          const retainedIds = new Set(flattenCategorizedDocuments(documents).map((document) => document.id));
-          const previousDocuments = current[saved.id] ? flattenCategorizedDocuments(current[saved.id]) : [];
-          revokeDocumentUrls(previousDocuments.filter((document) => !retainedIds.has(document.id)));
-          return { ...current, [saved.id]: documents };
-        });
+      if (documents && isCategorizedDocuments(documents)) {
+        const previousDocuments = categorizedDocumentsByOwner[saved.id] ?? createEmptyCategorizedDocuments();
+        try {
+          const persistedDocuments = await registryService.syncPropertyDocuments(saved.databaseId, previousDocuments, documents);
+          replacePropertyDocuments(saved.id, persistedDocuments, flattenCategorizedDocuments(documents));
+        } catch (error) {
+          setEditingProperty(saved);
+          const reason = error instanceof Error ? error.message : "falha não identificada";
+          throw new Error(`O cadastro do imóvel foi salvo, mas os documentos não foram atualizados: ${reason}`);
+        }
       }
       setForm(null); setEditingProperty(null);
-      notify(editing ? "Imóvel atualizado com sucesso." : "Imóvel criado com sucesso.", saved.id);
+      notify(editing ? "Imóvel e documentos atualizados com sucesso." : "Imóvel e documentos cadastrados com sucesso.", saved.id);
       return;
     }
     setForm(null);
@@ -984,6 +1083,18 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     setEditingUnit(null);
     setEditingTenant(null);
     setChargeSourceContract(null);
+  };
+  const saveContractEdit = async (data: FormData, files: File[] = []) => {
+    if (!editingContract) return;
+    const saved = await registryService.updateContract(editingContract.databaseId, data);
+    setContractRecords((records) => records.map((record) => record.databaseId === saved.databaseId ? saved : record));
+    setSelectedContract((current) => current?.databaseId === saved.databaseId ? saved : current);
+    if (files.length) {
+      try { await Promise.all(files.map((file) => registryService.uploadLinkedDocument('contrato', saved.databaseId, file))); }
+      catch (error) { throw new Error(`O contrato foi atualizado, mas o novo instrumento não pôde ser enviado: ${error instanceof Error ? error.message : 'falha não identificada'}`); }
+    }
+    setEditingContract(null);
+    notify("Contrato atualizado com sucesso.", saved.id);
   };
   const saveAgency = async (agency: Omit<RealEstateAgency, "id" | "databaseId">) => {
     const saved = await registryService.createAgency(agency);
@@ -1005,35 +1116,28 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     }
     setRegistryDetail(null);
   };
-  const updateRegistryDocuments = (ownerId: string, nextDocuments: CategorizedDocuments) => {
-    setCategorizedDocumentsByOwner((current) => {
-      const retainedIds = new Set(flattenCategorizedDocuments(nextDocuments).map((document) => document.id));
-      const previousDocuments = current[ownerId] ? flattenCategorizedDocuments(current[ownerId]) : [];
-      revokeDocumentUrls(previousDocuments.filter((document) => !retainedIds.has(document.id)));
-      return { ...current, [ownerId]: nextDocuments };
-    });
-    notify("Anexos do cadastro atualizados.", ownerId);
-  };
-
-  return <main className={`app-shell ${sidebarCollapsed ? "app-shell-sidebar-collapsed" : ""}`}>
-    <Sidebar session={session} module={activeModule} page={page} attentionCount={chargeAttentionCount} pendingUserCount={accessUsers.filter(user => user.status === "pendente").length} canViewAdministration={canViewAccessManagement || canViewLogs} canUseModuleOne={canUseModuleOne} canUseModuleTwo={canUseModuleTwo} canViewPage={canViewPage} onModuleChange={changeModule} onNavigate={changePage} onLogout={onLogout} open={menuOpen} overlay={overlayNavigation} onClose={() => setMenuOpen(false)} collapsed={sidebarCollapsed} onExpand={() => setSidebarCollapsed(false)} onToggleCollapsed={() => setSidebarCollapsed((current) => !current)} />
+  // Re-read incomplete records whenever a page, drawer or form changes, so warnings follow the latest edits.
+  const recordGapsRefreshKey = [page, registryDetail?.record.databaseId, selectedContract?.databaseId, editingContract?.databaseId, selectedWork?.databaseId, form].join("|");
+  return <RecordGapsProvider refreshKey={recordGapsRefreshKey} canResolve={canResolveMigrations}><main className={`app-shell ${sidebarCollapsed ? "app-shell-sidebar-collapsed" : ""}`}>
+    <Sidebar session={session} module={activeModule} page={page} attentionCount={chargeAttentionCount} pendingUserCount={accessUsers.filter(entry => entry.user.status === "pendente").length} canViewAdministration={canViewAccessManagement || canViewLogs || canViewMigrations} canUseModuleOne={canUseModuleOne} canUseModuleTwo={canUseModuleTwo} canViewPage={canViewPage} onModuleChange={changeModule} onNavigate={changePage} onLogout={onLogout} open={menuOpen} overlay={overlayNavigation} onClose={() => setMenuOpen(false)} collapsed={sidebarCollapsed} onExpand={() => setSidebarCollapsed(false)} onToggleCollapsed={() => setSidebarCollapsed((current) => !current)} />
     <section className="workspace" inert={overlayNavigation && menuOpen ? true : undefined}>
       <header className="topbar">
         <button type="button" ref={menuButtonRef} className="menu-button" onClick={() => setMenuOpen(true)} aria-label="Abrir navegação" aria-expanded={menuOpen} aria-controls="app-sidebar"><Menu aria-hidden="true" /></button>
         <div className="topbar-heading">
           <span className="topbar-brand-mark" aria-hidden="true"><span>L</span><i /><span>R</span></span>
-          <nav className="breadcrumb" aria-label="Trilha de navegação">{breadcrumbTrail(activeModule, page).map((segment, index, list) => <span key={segment} className={index === list.length - 1 ? "breadcrumb-current" : undefined} aria-current={index === list.length - 1 ? "page" : undefined}>{segment}</span>)}</nav>
+          <nav className="breadcrumb" aria-label="Trilha de navegação">{breadcrumbTrail(activeModule, page).map((segment, index, list) => <span key={`${index}-${segment}`} className={index === list.length - 1 ? "breadcrumb-current" : undefined} aria-current={index === list.length - 1 ? "page" : undefined}>{segment}</span>)}</nav>
         </div>
-        <div className="topbar-context" title="Integração progressiva com API e banco; consulte o relatório para as pendências."><span className="context-dot" /> Integração em andamento</div>
+        <div className="topbar-context" title="Sessão protegida, permissões aplicadas e operações registradas na base."><span className="context-dot" /> Operação conectada</div>
       </header>
       <div className="content">
-        <p className="integration-notice" role="note">{page === "Usuários e acessos" ? 'Usuários, aprovações e permissões são protegidos e persistidos pela API.' : page === 'Logs e auditoria' ? 'Auditoria persistida no banco; logs técnicos recentes permanecem separados do banco operacional.' : activeModule === 'Módulo 2' ? 'Obras, equipe, fornecedores, sócios, aportes, financeiro e diário usam API e banco.' : 'Sessão real; a integração de cada tela está documentada no relatório do projeto.'}</p>
+        {(page === 'Logs e auditoria' || page === 'Migrações' || activeModule === 'Módulo 2') && <p className="integration-notice" role="note">{page === 'Logs e auditoria' ? 'Auditoria persistida no banco; logs técnicos recentes permanecem separados do banco operacional.' : page === 'Migrações' ? 'Pendências da pré-importação ficam registradas e sua resolução é auditável.' : 'Obras, equipe, fornecedores, sócios, aportes, financeiro e diário usam API e banco.'}</p>}
         {!online && <ConnectionBanner onRetry={retryContent} />}
         {contentState === "loading" && <AuthenticatedPageSkeleton variant={page === "Visão geral" ? "dashboard" : page === "Detalhe da obra" ? "detail" : page === "Cobranças" || page === "Despesas" ? "ledger" : "list"} />}
         {contentState === "error" && online && <SystemError onRetry={retryContent} />}
         {(contentState === "ready" || !online) && <FilterStateContext.Provider value={Boolean(search || portfolioFilter !== "Todas as carteiras" || statusFilter !== "Todas" || categoryFilter !== "Todas as categorias")}><PortfolioOptionsContext.Provider value={portfolioRecords}><div className="page-enter" key={`${activeModule}-${page}`}>
-          {page === "Usuários e acessos" && canViewAccessManagement && <AccessManagementPage users={accessUsers} loading={accessUsersLoading} error={accessUsersError} currentUserId={session.usuario.id} actorPermissions={session.permissoes} onRetry={() => { void loadAccessUsers(); }} onUserChanged={(updated) => setAccessUsers(current => current.map(user => user.id === updated.id ? updated : user))} />}
+          {page === "Usuários e permissões" && canViewAccessManagement && <AccessManagementPage entries={accessUsers} loading={accessUsersLoading} error={accessUsersError} currentUserId={session.usuario.id} actorRole={session.usuario.perfilCodigo} actorPermissions={session.permissoes} onRetry={() => { void loadAccessUsers(); }} onEntryChanged={(updated) => setAccessUsers(current => current.map(entry => entry.user.id === updated.user.id ? updated : entry))} onEntryAdded={(added) => setAccessUsers(current => [...current, added])} />}
           {page === "Logs e auditoria" && canViewLogs && <LogsPage canViewTechnical={canViewTechnicalLogs} />}
+          {page === "Migrações" && canViewMigrations && <MigrationsPage canResolve={canResolveMigrations} />}
           {activeModule === "Módulo 1" && page === "Visão geral" && <DashboardPage charges={chargeRecords} negotiations={negotiationsByCharge} expenses={expenseRecords} properties={propertyRecords} units={unitRecords} contracts={contractRecords} onNavigate={(next, status) => { changePage(next); if (status) setStatusFilter(status); }} />}
           {activeModule === "Módulo 2" && page === "Visão geral" && <WorksDashboardPage works={workRecordState} costsByWorkId={workCostsById} panel={workPanel} onNewWork={beginNewWork} onOpenWork={openWorkDetail} onNavigate={changePage} />}
           {activeModule === "Módulo 2" && page === "Obras" && <WorksListPage works={workRecordState} costsByWorkId={workCostsById} onNewWork={beginNewWork} onEditWork={beginEditWork} onOpenWork={openWorkDetail} />}
@@ -1057,17 +1161,18 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
           />}
           {activeModule === "Módulo 1" && page === "Cobranças" && <ChargesPage charges={filteredCharges} summaryCharges={chargesInScope} negotiations={negotiationsByCharge} total={chargeRecords.length} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} statusFilter={statusFilter} setStatusFilter={setStatusFilter} onOpen={setSelectedCharge} onNew={() => { setChargeSourceContract(null); setForm("charge"); }} onReport={() => setReportOpen(true)} />}
           {activeModule === "Módulo 1" && page === "Carteiras" && <PortfoliosPage portfolios={portfolioRecords} properties={propertyRecords} units={unitRecords} search={search} setSearch={setSearch} onNew={() => { setEditingPortfolio(null); setForm("portfolio"); }} onEdit={(portfolio) => { setEditingPortfolio(portfolio); setForm("portfolio"); }} onViewProperties={(portfolio) => { changePage("Imóveis"); setPortfolioFilter(portfolio.name); }} />}
-          {activeModule === "Módulo 1" && page === "Imóveis" && <PropertiesPage properties={propertyRecords} units={unitRecords} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} onNew={() => { setEditingProperty(null); setForm("property"); }} onOpen={(property) => setRegistryDetail({ kind: "property", record: property })} />}
-          {activeModule === "Módulo 1" && page === "Unidades" && <UnitsPage units={unitRecords} properties={propertyRecords} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} onNew={() => { setEditingUnit(null); setForm("unit"); }} onOpen={(unit) => setRegistryDetail({ kind: "unit", record: unit })} onEdit={(unit) => { setEditingUnit(unit); setForm("unit"); }} />}
-          {activeModule === "Módulo 1" && page === "Locatários" && <TenantsPage tenants={tenantRecords} agencies={agencyRecords} contracts={contractRecords} charges={chargeRecords} search={search} setSearch={setSearch} onNew={() => { setEditingTenant(null); setForm("tenant"); }} onNewAgency={() => setAgencyModalOpen(true)} onOpen={(tenant) => setRegistryDetail({ kind: "tenant", record: tenant })} onEdit={(tenant) => { setEditingTenant(tenant); setForm("tenant"); }} />}
+          {activeModule === "Módulo 1" && page === "Imóveis" && <PropertiesPage properties={propertyRecords} units={unitRecords} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} onNew={() => { setEditingProperty(null); setForm("property"); }} onOpen={(property) => { void openRegistryRecord({ kind: "property", record: property }); }} />}
+          {activeModule === "Módulo 1" && page === "Unidades" && <UnitsPage units={unitRecords} properties={propertyRecords} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} onNew={() => { setEditingUnit(null); setForm("unit"); }} onOpen={(unit) => { void openRegistryRecord({ kind: "unit", record: unit }); }} onEdit={(unit) => { void beginRegistryEdit({ kind: "unit", record: unit }); }} />}
+          {activeModule === "Módulo 1" && page === "Locatários" && <TenantsPage tenants={tenantRecords} agencies={agencyRecords} contracts={contractRecords} charges={chargeRecords} search={search} setSearch={setSearch} onNew={() => { setEditingTenant(null); setForm("tenant"); }} onNewAgency={() => setAgencyModalOpen(true)} onOpen={(tenant) => { void openRegistryRecord({ kind: "tenant", record: tenant }); }} onEdit={(tenant) => { void beginRegistryEdit({ kind: "tenant", record: tenant }); }} />}
           {activeModule === "Módulo 1" && page === "Contratos" && <ContractsPage contracts={contractRecords} charges={chargeRecords} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} onNew={() => setForm("contract")} onOpen={setSelectedContract} />}
           {activeModule === "Módulo 1" && page === "Despesas" && <ExpensesPage rows={filteredExpenses} total={expenseRecords.length} categories={Array.from(new Set(expenseRecords.map((expense) => expense.category)))} search={search} setSearch={setSearch} statusFilter={statusFilter} setStatusFilter={setStatusFilter} categoryFilter={categoryFilter} setCategoryFilter={setCategoryFilter} onOpen={setSelectedExpense} onNew={() => setForm("expense")} />}
         </div></PortfolioOptionsContext.Provider></FilterStateContext.Provider>}
       </div>
     </section>
     {selectedCharge && <ChargeDrawer charge={selectedCharge} negotiation={negotiationsByCharge[selectedCharge.id]} receipts={receiptsByCharge[selectedCharge.id] ?? []} onClose={() => { setSelectedCharge(null); setNegotiationOpen(false); }} onReceipt={() => setReceiptOpen(true)} onNegotiate={() => setNegotiationOpen(true)} />}
-    {selectedContract && <ContractDrawer contract={selectedContract} charges={chargeRecords} onClose={() => setSelectedContract(null)} onCharge={() => { setChargeSourceContract(selectedContract); setSelectedContract(null); setForm("charge"); }} />}
-    {registryDetail && <RegistryDetailDrawer detail={registryDetail} properties={propertyRecords} units={unitRecords} contracts={contractRecords} charges={chargeRecords} documents={registryDetail.kind === "tenant" || registryDetail.kind === "unit" ? documentsByOwner[registryDetail.record.id] ?? [] : []} categorizedDocuments={registryDetail.kind === "property" ? categorizedDocumentsByOwner[registryDetail.record.id] ?? createEmptyCategorizedDocuments() : undefined} onCategorizedDocumentsChange={(nextDocuments) => updateRegistryDocuments(registryDetail.record.id, nextDocuments)} onClose={() => setRegistryDetail(null)} onEdit={editRegistryDetail} />}
+    {selectedContract && <ContractDrawer contract={selectedContract} charges={chargeRecords} onClose={() => setSelectedContract(null)} onCharge={() => { setChargeSourceContract(selectedContract); setSelectedContract(null); setForm("charge"); }} onEdit={canEditContracts && selectedContract.estado === "ativo" ? () => setEditingContract(selectedContract) : undefined} />}
+    {editingContract && <ContractEditModal contract={editingContract} onClose={() => setEditingContract(null)} onSave={saveContractEdit} />}
+    {registryDetail && <RegistryDetailDrawer detail={registryDetail} properties={propertyRecords} units={unitRecords} contracts={contractRecords} charges={chargeRecords} documents={registryDetail.kind === "tenant" || registryDetail.kind === "unit" ? documentsByOwner[registryDetail.record.id] ?? [] : []} categorizedDocuments={registryDetail.kind === "property" ? categorizedDocumentsByOwner[registryDetail.record.id] ?? createEmptyCategorizedDocuments() : undefined} documentState={registryDocumentsState} onClose={() => { registryDocumentsRequestRef.current++; setRegistryDetail(null); setRegistryDocumentsState("idle"); }} onEdit={registryDetail.kind === "property" && !sessionPermissionSet.has("imoveis:editar") ? undefined : editRegistryDetail} />}
     {selectedExpense && <ExpenseDrawer expense={selectedExpense} onClose={() => setSelectedExpense(null)} onStatusChange={async (status, paidIso) => {
       try {
         let saved: Expense;
@@ -1087,7 +1192,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     {agencyModalOpen && <AgencyModal agencies={agencyRecords} onClose={() => setAgencyModalOpen(false)} onSave={saveAgency} />}
     {form && <EntityForm kind={form} portfolio={form === "portfolio" ? editingPortfolio : null} property={form === "property" ? editingProperty : null} unit={form === "unit" ? editingUnit : null} tenant={form === "tenant" ? editingTenant : null} documents={(form === "tenant" && editingTenant) || (form === "unit" && editingUnit) ? documentsByOwner[(editingTenant ?? editingUnit)!.id] ?? [] : []} categorizedDocuments={form === "property" && editingProperty ? categorizedDocumentsByOwner[editingProperty.id] ?? createEmptyCategorizedDocuments() : undefined} chargeSourceContract={form === "charge" ? chargeSourceContract : null} portfolioOptions={portfolioRecords} propertyOptions={propertyRecords} unitOptions={unitRecords} tenantOptions={tenantRecords} agencyOptions={agencyRecords} contractOptions={contractRecords} chargeOptions={chargeRecords} supplierOptions={supplierRecords.map((supplier) => supplier.name)} onClose={() => { setForm(null); setEditingPortfolio(null); setEditingProperty(null); setEditingUnit(null); setEditingTenant(null); setChargeSourceContract(null); }} onSave={saveForm} />}
     {toast && <SuccessToast message={toast} onClose={dismissToast} />}
-  </main>;
+  </main></RecordGapsProvider>;
 }
 
 function SidebarGlyph({ name }: { name: string }) {
@@ -1095,7 +1200,7 @@ function SidebarGlyph({ name }: { name: string }) {
     "Operação": ClipboardList, "Estrutura": Landmark, "Locação": KeyRound, "Financeiro": WalletCards,
     "Visão geral": LayoutDashboard, "Carteiras": BriefcaseBusiness, "Imóveis": Building2, "Unidades": DoorOpen,
     "Locatários": UsersRound, "Contratos": FileSignature, "Cobranças": BadgeDollarSign, "Despesas": ReceiptText,
-    "Obras": ClipboardList, "Cronograma": CalendarClock, "Equipe": UsersRound, "Usuários e acessos": ShieldCheck, "Logs e auditoria": Bug,
+    "Obras": ClipboardList, "Cronograma": CalendarClock, "Equipe": UsersRound, "Usuários e permissões": ShieldCheck, "Logs e auditoria": Bug, "Migrações": ArrowRightLeft,
   };
   const Glyph = glyphs[name] ?? FileSignature;
   return <span className="sidebar-glyph sidebar-glyph-lucide" aria-hidden="true"><Glyph strokeWidth={1.8} /></span>;
@@ -1228,13 +1333,13 @@ function Sidebar({ session, module, page, attentionCount, pendingUserCount, canV
             const active = entry.page === page || (entry.page === "Obras" && (page === "Nova obra" || page === "Detalhe da obra"));
             return <button type="button" key={entry.name} className={active ? "active" : ""} disabled={!entry.page} aria-current={active ? "page" : undefined} onClick={() => entry.page && onNavigate(entry.page)}><SidebarGlyph name={entry.name} /><span><strong>{entry.name}</strong><small>{entry.description}</small></span>{!entry.page && <b>Em breve</b>}</button>;
           })}</div>}
-          {canViewAdministration && <div className="sidebar-administration"><p className="sidebar-nav-label">Administração</p>{canViewPage('Usuários e acessos') && item("Usuários e acessos", pendingUserCount || undefined)}{canViewPage('Logs e auditoria') && item("Logs e auditoria")}</div>}
+          {canViewAdministration && <div className="sidebar-administration"><p className="sidebar-nav-label">Administração</p>{canViewPage('Usuários e permissões') && item("Usuários e permissões", pendingUserCount || undefined)}{canViewPage('Logs e auditoria') && item("Logs e auditoria")}{canViewPage('Migrações') && item("Migrações")}</div>}
         </nav>
       </div>
       <footer className="sidebar-footer">
         <div className="sidebar-account">
           <div className="avatar-shell"><div className="avatar">{session.usuario.nome.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase()}</div><span /></div>
-          <div className="account-copy" title={session.usuario.email}><strong>{session.usuario.nome}</strong><span>{session.usuario.perfilCodigo === 'master' ? 'Master' : 'Usuário autenticado'}</span></div>
+          <div className="account-copy" title={session.usuario.email}><strong>{session.usuario.nome}</strong><span>{session.usuario.perfilCodigo === 'master' ? 'Master' : session.usuario.perfilCodigo === 'gestor' ? 'Gestor' : 'Usuário'}</span></div>
           <button type="button" className="logout-button" onClick={onLogout} aria-label="Sair do sistema" title="Sair"><LogOut className="logout-icon" aria-hidden="true" /><em>Sair</em></button>
         </div>
       </footer>
@@ -1507,10 +1612,14 @@ function WorksListPage({ works, costsByWorkId, onNewWork, onEditWork, onOpenWork
   const [view, setView] = useState<"cards" | "table">("cards");
   const properties = Array.from(new Set(works.map((work) => work.property))).sort((left, right) => left.localeCompare(right, "pt-BR"));
   const managers = Array.from(new Set(works.map((work) => work.manager))).sort((left, right) => left.localeCompare(right, "pt-BR"));
-  const periodRange = periodFilter === "Agosto de 2026"
-    ? { start: "2026-08-01", end: "2026-08-31" }
+  const [currentYear, currentMonth] = WORKS_DEMO_DATE_ISO.split("-").map(Number);
+  const currentMonthLabel = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" })
+    .format(new Date(currentYear, currentMonth - 1, 1)).replace(/^./, (letter) => letter.toUpperCase());
+  const currentMonthEnd = `${currentYear}-${String(currentMonth).padStart(2, "0")}-${String(new Date(Date.UTC(currentYear, currentMonth, 0)).getUTCDate()).padStart(2, "0")}`;
+  const periodRange = periodFilter === currentMonthLabel
+    ? { start: `${WORKS_DEMO_DATE_ISO.slice(0, 7)}-01`, end: currentMonthEnd }
     : periodFilter === "Próximos 30 dias"
-      ? { start: "2026-08-24", end: "2026-09-23" }
+      ? { start: WORKS_DEMO_DATE_ISO, end: addDaysIso(WORKS_DEMO_DATE_ISO, 30) }
       : null;
   const normalizeSearch = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
   const normalizedQuery = normalizeSearch(query.trim());
@@ -1560,12 +1669,13 @@ function WorksListPage({ works, costsByWorkId, onNewWork, onEditWork, onOpenWork
         <p className="works-list-summary-eyebrow">Resultado da consulta</p>
         <p className="works-list-summary-count"><strong>{filteredWorks.length}</strong><span>{filteredWorks.length === 1 ? "obra encontrada" : "obras encontradas"}</span></p>
         <small className="works-list-summary-note">{filtersActive ? "Considerando os filtros atuais" : "Considerando toda a base"}</small>
+        <span className="structure-overview-spark" aria-hidden="true"><i /><i /><i /></span>
       </div>
       <div className="works-list-summary-stats">
-        <span className="s-active"><small className="works-summary-stat-label">Em andamento</small><b>{filteredInProgress}</b><em>obras em execução</em></span>
-        <span className={filteredAttention > 0 ? "attention" : ""}><small className="works-summary-stat-label">Requerem atenção</small><b>{filteredAttention}</b><em>com risco ou atraso</em></span>
-        <span className="s-paused"><small className="works-summary-stat-label">Pausadas</small><b>{filteredPaused}</b><em>aguardam retomada</em></span>
-        <span className="s-done"><small className="works-summary-stat-label">Concluídas</small><b>{filteredCompleted}</b><em>finalizadas</em></span>
+        <span className="s-active"><small className="works-summary-stat-label">Em andamento</small><b>{filteredInProgress}</b><em>obras em execução</em><span className="structure-overview-icon" aria-hidden="true"><ClipboardList /></span></span>
+        <span className={filteredAttention > 0 ? "attention" : ""}><small className="works-summary-stat-label">Requerem atenção</small><b>{filteredAttention}</b><em>com risco ou atraso</em><span className="structure-overview-icon" aria-hidden="true"><TriangleAlert /></span></span>
+        <span className="s-paused"><small className="works-summary-stat-label">Pausadas</small><b>{filteredPaused}</b><em>aguardam retomada</em><span className="structure-overview-icon" aria-hidden="true"><Pause /></span></span>
+        <span className="s-done"><small className="works-summary-stat-label">Concluídas</small><b>{filteredCompleted}</b><em>finalizadas</em><span className="structure-overview-icon" aria-hidden="true"><CircleCheck /></span></span>
       </div>
     </section>
 
@@ -1579,7 +1689,7 @@ function WorksListPage({ works, costsByWorkId, onNewWork, onEditWork, onOpenWork
       {advancedOpen && <div className="works-list-advanced" id="works-advanced-filters">
         <label className={managerFilter !== "Todos os responsáveis" ? "active" : ""}><span>Responsável</span><select value={managerFilter} onChange={(event) => setManagerFilter(event.target.value)}><option>Todos os responsáveis</option>{managers.map((manager) => <option key={manager}>{manager}</option>)}</select></label>
         <label className={priorityFilter !== "Todas as prioridades" ? "active" : ""}><span>Prioridade</span><select value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value)}><option>Todas as prioridades</option><option>Urgente</option><option>Alta</option><option>Média</option><option>Baixa</option></select></label>
-        <label className={periodFilter !== "Todo o período" ? "active" : ""}><span>Período</span><select value={periodFilter} onChange={(event) => setPeriodFilter(event.target.value)}><option>Todo o período</option><option>Agosto de 2026</option><option>Próximos 30 dias</option></select></label>
+        <label className={periodFilter !== "Todo o período" ? "active" : ""}><span>Período</span><select value={periodFilter} onChange={(event) => setPeriodFilter(event.target.value)}><option>Todo o período</option><option>{currentMonthLabel}</option><option>Próximos 30 dias</option></select></label>
         <label className="works-delayed-check"><input type="checkbox" checked={onlyDelayed} onChange={(event) => setOnlyDelayed(event.target.checked)} /><span><strong>Somente obras atrasadas</strong><small>Mostra obras que já ultrapassaram o prazo.</small></span></label>
       </div>}
       <footer><span aria-live="polite"><strong>{filteredWorks.length}</strong> de {works.length} obras</span><button type="button" className="text-button button-with-icon" disabled={!filtersActive} onClick={clearFilters}><RotateCcw aria-hidden="true" />Limpar filtros</button></footer>
@@ -1865,6 +1975,7 @@ function WorkDetailPage({ work, initialTab, initialTeam, onTeamChange, suppliers
           const nextTeam = await registryService.removeAllocation(work.databaseId, allocation.databaseId);
           setTeam(nextTeam);
           onTeamChange(nextTeam);
+          await refreshFinance();
           onNotify("Pessoa removida da equipe da obra.", allocation.id);
         } catch (error) { onNotify(error instanceof Error ? error.message : "Não foi possível remover a alocação.", allocation.id); }
       },
@@ -1953,7 +2064,8 @@ function WorkDetailPage({ work, initialTab, initialTeam, onTeamChange, suppliers
         const nextTeam = await registryService.createAllocation(work.databaseId, { name: value("name"), role: value("role"), startDateIso: value("startDateIso"), endDateIso: value("endDateIso"), workMode: value("workMode"), quantity: amount("quantity"), unitRate: amount("unitRate") }, professionals);
         setTeam(nextTeam);
         onTeamChange(nextTeam);
-        onNotify("Pessoa adicionada à equipe da obra.", nextTeam[0]?.id ?? "");
+        await refreshFinance();
+        onNotify("Pessoa adicionada à equipe da obra.", nextTeam.at(-1)?.id ?? "");
       } catch (error) { setGroup10Error(error instanceof Error ? error.message : 'Não foi possível alocar o profissional.'); return; }
     }
     if (submittedAction.type === "cash") {
@@ -1986,6 +2098,7 @@ function WorkDetailPage({ work, initialTab, initialTeam, onTeamChange, suppliers
 
   return <>
     <div className="work-detail-page">
+      <MissingDataNotice entidade="obras" id={work.databaseId} editHint="Use “Editar obra” para completar os dados; o aviso some sozinho quando o campo é preenchido." />
       <section className="work-detail-hero" aria-labelledby="work-detail-title">
         <div className="work-detail-hero-cover">
           <img src={propertyCoverImagesByName[work.property] ?? fallbackPropertyCover} alt={`Fachada de ${work.property}`} width="720" height="640" />
@@ -1998,7 +2111,7 @@ function WorkDetailPage({ work, initialTab, initialTeam, onTeamChange, suppliers
         <dl className="work-detail-hero-metrics">
           <div><dt>Progresso</dt><dd>{work.progress}%</dd><i><b style={{ width: `${work.progress}%` }} /></i></div>
           <div><dt>Prazo final</dt><dd>{work.endLabel}</dd><small className={`work-risk work-risk-${work.risk === "Em atraso" ? "danger" : work.risk === "Atenção" ? "warning" : "ok"}`}>{work.risk}</small></div>
-          <div><dt>Responsável</dt><dd>{work.manager}</dd><small>{team.length} pessoas alocadas</small></div>
+          <div><dt>Responsável</dt><dd>{work.manager}</dd><small>{team.length} {team.length === 1 ? "pessoa alocada" : "pessoas alocadas"}</small></div>
           <div><dt>Custo consolidado</dt><dd>{brl.format(totalCommitted)}</dd><small>Equipe + fornecedores</small></div>
         </dl>
       </section>
@@ -2021,9 +2134,10 @@ function WorkDetailPage({ work, initialTab, initialTeam, onTeamChange, suppliers
 
       {tab === "Planejamento" && <section className="work-detail-tab-panel work-planning-panel" aria-labelledby="work-planning-title"><header><div><p className="eyebrow">Cronograma desta obra</p><h2 id="work-planning-title">Planejamento</h2><span>O progresso calculado pelas atividades está em <strong>{activityProgress}%</strong>.</span></div><button type="button" className="primary-button button-with-icon" onClick={() => setAction({ type: "activity" })}><Plus aria-hidden="true" />Nova atividade</button></header><div className="work-planning-stages">{(["Preparação", "Execução", "Entrega"] as WorkActivity["stage"][]).map((stage, stageIndex) => { const stageActivities = activities.filter((activity) => activity.stage === stage); return <section key={stage}><header><span>0{stageIndex + 1}</span><div><strong>{stage}</strong><small>{stageActivities.filter((activity) => activity.status === "Concluída").length} de {stageActivities.length} concluídas</small></div></header><div>{stageActivities.map((activity) => <article key={activity.id} className={activity.status === "Bloqueada" ? "blocked" : ""}><span className="work-planning-check">{activity.status === "Concluída" ? <Check aria-hidden="true" /> : stageIndex + 1}</span><div className="work-planning-identity"><small>{activity.id} · {activity.manager}<span className="work-planning-inline-period"> · {formatExpenseDate(activity.startDateIso)} — {formatExpenseDate(activity.endDateIso)}</span></small><strong>{activity.title}</strong>{activity.blockedReason && <em><TriangleAlert aria-hidden="true" />{activity.blockedReason}</em>}</div><div className="work-planning-dates"><small>Período</small><strong>{formatExpenseDate(activity.startDateIso)} — {formatExpenseDate(activity.endDateIso)}</strong></div><WorkDetailStatusBadge status={activity.status} /><WorkActivityActions activity={activity} onComplete={() => completeActivity(activity)} onBlock={() => setAction({ type: "block", activity })} onReprogram={() => setAction({ type: "reprogram", activity })} /></article>)}</div></section>; })}</div></section>}
 
-      {tab === "Equipe" && <section className="work-detail-tab-panel work-team-panel" aria-labelledby="work-team-title"><header><div><p className="eyebrow">Alocação nesta obra</p><h2 id="work-team-title">Equipe</h2><span>{team.length} pessoas · custo estimado de <strong>{brl.format(teamCost)}</strong></span></div><button type="button" className="primary-button button-with-icon" onClick={() => setAction({ type: "team" })}><Plus aria-hidden="true" />Adicionar pessoa</button></header><div className="work-team-list">{team.map((member) => {
+      {tab === "Equipe" && <section className="work-detail-tab-panel work-team-panel" aria-labelledby="work-team-title"><header><div><p className="eyebrow">Alocação nesta obra</p><h2 id="work-team-title">Equipe</h2><span>{team.length} {team.length === 1 ? "pessoa" : "pessoas"} · custo estimado de <strong>{brl.format(teamCost)}</strong></span></div><button type="button" className="primary-button button-with-icon" onClick={() => setAction({ type: "team" })}><Plus aria-hidden="true" />Adicionar pessoa</button></header><div className="work-team-list">{team.map((member) => {
         const hasMultipleRoles = team.filter((entry) => entry.name === member.name).length > 1;
-        return <article key={member.id} className={hasMultipleRoles ? "work-team-multi-role" : undefined}><span className="work-team-avatar">{member.name.split(" ").slice(0, 2).map((name) => name[0]).join("")}</span><div className="work-team-identity"><small>{member.id}</small><strong>{member.name}</strong><em className={hasMultipleRoles ? "work-team-role-strong" : undefined}>{member.role}</em></div><div><small>Participação</small><strong>{formatExpenseDate(member.startDateIso)} — {formatExpenseDate(member.endDateIso)}</strong></div><div><small>Apontamento</small><strong>{member.quantity} {member.workMode.toLocaleLowerCase("pt-BR")}</strong><em>{brl.format(member.unitRate)} por unidade</em></div><div><small>Custo estimado</small><strong>{brl.format(member.quantity * member.unitRate)}</strong><em>{member.activityIds.length} atividades relacionadas</em></div><button type="button" className="work-team-remove" onClick={() => removeTeamMember(member)} aria-label={`Remover ${member.name}`} title={`Remover ${member.name}`}><Trash2 aria-hidden="true" /></button></article>;
+        const workUnit = member.workMode === "Horas" ? (member.quantity === 1 ? "hora" : "horas") : (member.quantity === 1 ? "diária" : "diárias");
+        return <article key={member.id} className={hasMultipleRoles ? "work-team-multi-role" : undefined}><span className="work-team-avatar">{member.name.split(" ").slice(0, 2).map((name) => name[0]).join("")}</span><div className="work-team-identity"><small>{member.id}</small><strong>{member.name}</strong><em className={hasMultipleRoles ? "work-team-role-strong" : undefined}>{member.role}</em></div><div><small>Participação</small><strong>{formatExpenseDate(member.startDateIso)} — {formatExpenseDate(member.endDateIso)}</strong></div><div><small>Apontamento</small><strong>{member.quantity} {workUnit}</strong><em>{brl.format(member.unitRate)} por unidade</em></div><div><small>Custo estimado</small><strong>{brl.format(member.quantity * member.unitRate)}</strong><em>{member.activityIds.length} atividades relacionadas</em></div><button type="button" className="work-team-remove" onClick={() => removeTeamMember(member)} aria-label={`Remover ${member.name}`} title={`Remover ${member.name}`}><Trash2 aria-hidden="true" /></button></article>;
       })}</div></section>}
 
       {tab === "Fornecedores" && <WorkSuppliersPanel suppliers={suppliers} onChange={onSuppliersChange} onNotify={onNotify} onEvent={() => { void refreshJournal().catch(() => setGroup10Error('Não foi possível recarregar o diário.')); void refreshFinance().catch(() => setGroup10Error('Não foi possível recarregar o financeiro.')); }}
@@ -2035,7 +2149,7 @@ function WorkDetailPage({ work, initialTab, initialTeam, onTeamChange, suppliers
       {tab === "Financeiro" && <section className="work-detail-tab-panel work-finance-panel" aria-labelledby="work-finance-title">
         <header><div><p className="eyebrow">Custos e caixa da obra</p><h2 id="work-finance-title">Financeiro da obra</h2><span>Custos comprometidos e pagamentos efetivos consolidados no banco de dados.</span></div><div><button type="button" className="secondary-button" onClick={() => setAction({ type: "cash" })}>Realizar ajuste de caixa</button></div></header>
         <div className="work-finance-metrics">
-          <article><span>Custo com equipe</span><strong>{brl.format(teamCost)}</strong><small>{team.length} pessoas alocadas · compromisso estimado</small></article>
+          <article><span>Custo com equipe</span><strong>{brl.format(teamCost)}</strong><small>{team.length} {team.length === 1 ? "pessoa alocada" : "pessoas alocadas"} · compromisso estimado</small></article>
           <article><span>Custo com fornecedores</span><strong>{brl.format(supplierContracted)}</strong><small>{brl.format(supplierPaid)} pagos · {brl.format(supplierPending)} pendentes</small></article>
           <article><span>Aportes recebidos</span><strong>{brl.format(contributionsReceived)}</strong><small>Somente pagamentos persistidos</small></article>
           <article className={availableCash < 0 ? "work-finance-cash-negative" : ""}><span>Caixa disponível</span><strong className={availableCash < 0 ? "negative" : ""}>{brl.format(availableCash)}</strong><small>{brl.format(cashAdjustments)} em ajustes líquidos</small></article>
@@ -2251,6 +2365,7 @@ function WorkFormPage({ work, works, properties, units, onCancel, onSave }: { wo
     const risk = draft.status === "Concluída" ? "Concluída" : draft.endDateIso < WORKS_DEMO_DATE_ISO && draft.status !== "Cancelada" ? "Em atraso" : "Dentro do prazo";
     onSave({
       id: work?.id ?? nextRecordId("OBR", works),
+      databaseId: work?.databaseId,
       title: draft.title.trim(),
       property: draft.property,
       unit: draft.unit || undefined,
@@ -2267,13 +2382,13 @@ function WorkFormPage({ work, works, properties, units, onCancel, onSave }: { wo
       spent,
       projectedCashBalance: financesChanged ? budget + reserve - spent : work?.projectedCashBalance ?? budget + reserve - spent,
       nextActivity: work?.nextActivity ?? (draft.status === "Em andamento" ? "Registrar primeira atividade" : "Definir planejamento inicial"),
-      lastUpdateLabel: isEditing ? "Atualizada agora nesta sessão" : "Cadastrada agora nesta sessão",
+      lastUpdateLabel: isEditing ? "Atualizada agora" : "Cadastrada agora",
       interventionType: draft.interventionType,
       description: draft.description.trim() || undefined,
       reserve,
       team: draft.team,
       notes: draft.notes.trim() || undefined,
-      attachments: draft.attachments,
+      attachments: [],
     });
   };
 
@@ -2283,7 +2398,7 @@ function WorkFormPage({ work, works, properties, units, onCancel, onSave }: { wo
   return <div className="work-form-page">
     <section className="work-form-heading" aria-labelledby="work-form-title">
       <button type="button" className="work-form-back" onClick={handleCancel}><ArrowRight aria-hidden="true" />Voltar para obras</button>
-      <div><p className="eyebrow">Módulo 2 · Gestão de Obras</p><span className="work-form-mode">{isEditing ? work?.id : "Novo cadastro"}</span><h1 id="work-form-title">{isEditing ? "Editar obra" : "Nova obra"}</h1><p>{isEditing ? "Atualize somente o que mudou. Os dados ficam disponíveis durante esta sessão." : "Cadastre o essencial agora. O restante poderá ser detalhado dentro da obra."}</p></div>
+      <div><p className="eyebrow">Módulo 2 · Gestão de Obras</p><span className="work-form-mode">{isEditing ? work?.id : "Novo cadastro"}</span><h1 id="work-form-title">{isEditing ? "Editar obra" : "Nova obra"}</h1><p>{isEditing ? "Atualize somente o que mudou. Os dados serão gravados na base da obra." : "Cadastre o essencial agora. O restante poderá ser detalhado dentro da obra."}</p></div>
     </section>
 
     <nav className="work-form-stepper" aria-label="Etapas do cadastro">
@@ -2319,9 +2434,8 @@ function WorkFormPage({ work, works, properties, units, onCancel, onSave }: { wo
             <label><span>Valor previsto <b>*</b></span><div className="work-form-money"><b>R$</b><input type="number" min="0" step="0.01" className={errors.budget ? "invalid" : ""} value={draft.budget} onChange={(event) => updateDraft("budget", event.target.value)} placeholder="0,00" aria-invalid={Boolean(errors.budget)} /></div>{errors.budget && <small className="work-form-error">{errors.budget}</small>}</label>
             <label><span>Reserva de contingência <em>opcional</em></span><div className="work-form-money"><b>R$</b><input type="number" min="0" step="0.01" className={errors.reserve ? "invalid" : ""} value={draft.reserve} onChange={(event) => updateDraft("reserve", event.target.value)} placeholder="0,00" aria-invalid={Boolean(errors.reserve)} /></div>{errors.reserve && <small className="work-form-error">{errors.reserve}</small>}</label>
             <label className="work-form-field-wide"><span>Observações <em>opcional</em></span><textarea value={draft.notes} maxLength={500} rows={4} onChange={(event) => updateDraft("notes", event.target.value)} placeholder="Registre restrições, acordos ou orientações importantes." /><small>{draft.notes.length}/500 caracteres</small></label>
-            <div className="work-form-upload work-form-field-wide"><p className="work-form-upload-label">Anexos de referência <em>opcional</em></p><label className="work-form-upload-drop"><input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx" onChange={(event) => updateDraft("attachments", Array.from(event.target.files ?? []).map((file) => file.name))} /><span><ArrowDownToLine aria-hidden="true" /><strong>Escolher arquivos</strong><small>PDF, imagens ou documentos. Nesta demonstração, somente os nomes são mantidos.</small></span></label>{draft.attachments.length > 0 && <ul>{draft.attachments.map((attachment) => <li key={attachment}><FileSignature aria-hidden="true" /><span>{attachment}</span><button type="button" onClick={() => updateDraft("attachments", draft.attachments.filter((name) => name !== attachment))} aria-label={`Remover ${attachment}`}><X aria-hidden="true" /></button></li>)}</ul>}</div>
           </div>
-          <section className="work-form-review" aria-labelledby="work-form-review-title"><header><div><p className="eyebrow">Conferência rápida</p><h3 id="work-form-review-title">Resumo da obra</h3></div><CircleCheck aria-hidden="true" /></header><dl><div><dt>Intervenção</dt><dd>{draft.interventionType} · {draft.priority}</dd><small>{draft.title}</small></div><div><dt>Local</dt><dd>{draft.property}</dd><small>{draft.unit || "Toda a área do imóvel"}</small></div><div><dt>Responsável</dt><dd>{draft.manager}</dd><small>{draft.team.length ? `+ ${draft.team.length} na equipe` : "Sem equipe adicional"}</small></div><div><dt>Prazo</dt><dd>{draft.startDateIso ? formatExpenseDate(draft.startDateIso) : "Não informado"}</dd><small>até {draft.endDateIso ? formatExpenseDate(draft.endDateIso) : "não informado"}</small></div><div><dt>Previsão total</dt><dd>{draft.budget ? brl.format(Number(draft.budget) + Number(draft.reserve || 0)) : "Não informada"}</dd><small>Valor previsto + reserva</small></div><div><dt>Situação</dt><dd><WorkStatusBadge status={draft.status} /></dd><small>{draft.attachments.length ? `${draft.attachments.length} anexo(s)` : "Sem anexos"}</small></div></dl></section>
+          <section className="work-form-review" aria-labelledby="work-form-review-title"><header><div><p className="eyebrow">Conferência rápida</p><h3 id="work-form-review-title">Resumo da obra</h3></div><CircleCheck aria-hidden="true" /></header><dl><div><dt>Intervenção</dt><dd>{draft.interventionType} · {draft.priority}</dd><small>{draft.title}</small></div><div><dt>Local</dt><dd>{draft.property}</dd><small>{draft.unit || "Toda a área do imóvel"}</small></div><div><dt>Responsável</dt><dd>{draft.manager}</dd><small>{draft.team.length ? `+ ${draft.team.length} na equipe` : "Sem equipe adicional"}</small></div><div><dt>Prazo</dt><dd>{draft.startDateIso ? formatExpenseDate(draft.startDateIso) : "Não informado"}</dd><small>até {draft.endDateIso ? formatExpenseDate(draft.endDateIso) : "não informado"}</small></div><div><dt>Previsão total</dt><dd>{draft.budget ? brl.format(Number(draft.budget) + Number(draft.reserve || 0)) : "Não informada"}</dd><small>Valor previsto + reserva</small></div><div><dt>Situação</dt><dd><WorkStatusBadge status={draft.status} /></dd><small>Arquivos podem ser incluídos no diário da obra</small></div></dl></section>
         </>}
         </section>
 
@@ -2340,7 +2454,7 @@ function WorkFormPage({ work, works, properties, units, onCancel, onSave }: { wo
               <div><dt><HandCoins aria-hidden="true" />Investimento</dt><dd><strong>{draftInvestment > 0 ? brl.format(draftInvestment) : "A definir"}</strong><span>{draft.reserve ? "Inclui reserva de contingência" : "Valor previsto + eventual reserva"}</span></dd></div>
               <div><dt><ClipboardList aria-hidden="true" />Situação</dt><dd><WorkStatusBadge status={draft.status} /><span>{draft.manager ? `Responsável: ${draft.manager}` : "Responsável ainda não definido"}</span></dd></div>
             </dl>
-            <p className="work-form-context-note"><WifiOff aria-hidden="true" /><span><strong>Cadastro demonstrativo</strong>Os dados permanecem somente nesta sessão.</span></p>
+            <p className="work-form-context-note"><WifiOff aria-hidden="true" /><span><strong>Cadastro persistido</strong>Os dados principais e a equipe selecionada são gravados na base operacional.</span></p>
           </div>
         </aside>
       </div>
@@ -2379,7 +2493,7 @@ function DashboardPage({ charges, negotiations, expenses, properties, units, con
   const availableUnits = units.length - occupiedUnits;
   const occupancyRate = units.length ? Math.round((occupiedUnits / units.length) * 100) : 0;
   const statusRows = (["Vencida", "Parcial", "Negociada", "Próxima", "Em aberto", "Recebida"] as Status[]).map((status) => ({ status, count: charges.filter((charge) => charge.status === status).length }));
-  const statusColors: Record<Status, string> = { Vencida: "#b44853", Parcial: "#c18424", Negociada: "#7657a5", "Próxima": "#4b78cf", "Em aberto": "#8693a5", Recebida: "#2d7b58" };
+  const statusColors: Record<Status, string> = { Vencida: "var(--status-vencida)", Parcial: "var(--status-parcial)", Negociada: "var(--status-negociada)", "Próxima": "var(--status-proxima)", "Em aberto": "var(--status-aberto)", Recebida: "var(--status-recebida)" };
   const statusSegments = statusRows.filter((row) => row.count > 0);
   const monthlyMap = new Map<string, { billed: number; received: number }>();
   charges.forEach((charge) => {
@@ -2397,7 +2511,6 @@ function DashboardPage({ charges, negotiations, expenses, properties, units, con
   const chartBilledTotal = monthlyRows.reduce((sum, row) => sum + row.billed, 0);
   const chartReceivedTotal = monthlyRows.reduce((sum, row) => sum + row.received, 0);
   const chartCollectionRate = chartBilledTotal ? Math.round((chartReceivedTotal / chartBilledTotal) * 100) : 0;
-  const chartLastCompetence = monthlyRows[monthlyRows.length - 1]?.competence ?? currentCompetence;
   const portfolios = Array.from(new Set(units.map((unit) => unit.portfolio))).map((portfolio) => {
     const portfolioUnits = units.filter((unit) => unit.portfolio === portfolio);
     const occupied = portfolioUnits.filter((unit) => unit.occupied).length;
@@ -2406,64 +2519,72 @@ function DashboardPage({ charges, negotiations, expenses, properties, units, con
   const availabilityByProperty = Array.from(new Set(units.filter((unit) => !unit.occupied).map((unit) => unit.property))).map((property) => ({ property, units: units.filter((unit) => unit.property === property && !unit.occupied) })).sort((left, right) => right.units.length - left.units.length);
   const featuredAvailability = availabilityByProperty[0];
   const featuredProperty = featuredAvailability ? properties.find((property) => property.name === featuredAvailability.property) : undefined;
-  return <>
-    <section className="dashboard-executive-hero" aria-labelledby="dashboard-title">
-      <div className="dashboard-executive-main">
-        <header><div><span className="dashboard-live-dot" aria-hidden="true" /><span>Data-base · {dataBaseLabel}</span></div><b>Competência {currentCompetence}</b></header>
-        <div className="dashboard-executive-copy"><p>Painel executivo</p><h1 id="dashboard-title">Visão geral</h1><span>Uma leitura integrada da operação patrimonial e da posição financeira.</span></div>
-        <div className="dashboard-result"><span>Projeção do resultado mensal</span><strong className={projectedResult >= 0 ? "positive" : "negative"}>{brl.format(projectedResult)}</strong><small>Recebíveis previstos menos todas as despesas cadastradas</small></div>
-        <div className="dashboard-result-breakdown"><span><small>Recebíveis previstos</small><strong>{brl.format(currentPeriodBilled)}</strong></span><span><small>Despesas cadastradas</small><strong>{brl.format(currentPeriodExpenses)}</strong></span><span className="dashboard-realized-summary"><small>Realizado até a data-base</small><strong className={realizedResult >= 0 ? "positive" : "negative"}>{brl.format(realizedResult)}</strong><em>{brl.format(currentPeriodReceived)} recebidos − {brl.format(currentPeriodPaidExpenses)} pagos</em></span></div>
-      </div>
-      <aside className="dashboard-executive-pulse" aria-label="Pulso da operação">
-        <header><div><span>Pulso da operação</span><h2>Indicadores essenciais</h2></div><small>Na data-base</small></header>
-        <div className="dashboard-pulse-metrics">
-          <button type="button" onClick={() => onNavigate("Cobranças")}><i className="dashboard-pulse-ring dashboard-pulse-collection" style={{ background: `conic-gradient(#4faf81 ${collectionRate}%,#e4e9e7 ${collectionRate}% 100%)` }} aria-hidden="true"><span>{collectionRate}%</span></i><span><strong>Recebimento</strong><small>{brl.format(currentPeriodReceived)} realizados</small></span><b aria-hidden="true"><ArrowRight /></b></button>
-          <button type="button" onClick={() => onNavigate("Unidades")}><i className="dashboard-pulse-ring dashboard-pulse-occupancy" style={{ background: `conic-gradient(#638bd4 ${occupancyRate}%,#e4e8ee ${occupancyRate}% 100%)` }} aria-hidden="true"><span>{occupancyRate}%</span></i><span><strong>Ocupação</strong><small>{occupiedUnits} de {units.length} unidades</small></span><b aria-hidden="true"><ArrowRight /></b></button>
-        </div>
-        <footer><button type="button" onClick={() => onNavigate("Cobranças")}>Cobranças <span aria-hidden="true"><ArrowRight /></span></button><button type="button" onClick={() => onNavigate("Despesas")}>Despesas <span aria-hidden="true"><ArrowRight /></span></button><button type="button" onClick={() => onNavigate("Contratos")}>Contratos <span aria-hidden="true"><ArrowRight /></span></button></footer>
-      </aside>
-    </section>
-    <article className="dashboard-panel attention-panel financial-attention dashboard-priorities-first dashboard-priority-center">
-      <header className="dashboard-panel-header"><div><p className="eyebrow">Central de prioridades</p><h2>Valores que exigem atenção</h2><span>{priorityValue ? `${brl.format(priorityValue)} concentrados em pendências financeiras` : "Nenhuma pendência crítica no momento"}</span></div><span className="attention-count">{overdueCharges.length + overdueExpenses.length + partialCharges.length}</span></header>
-      <div className="attention-list">{overdueCharges.map((charge) => <button type="button" key={charge.id} onClick={() => onNavigate("Cobranças", "Vencida")}><i className="attention-danger" /><span><strong>{charge.tenant}</strong><small>{charge.id} · cobrança vencida</small></span><b>{brl.format(chargeBalance(charge))}</b></button>)}{overdueExpenses.map((expense) => <button type="button" key={expense.id} onClick={() => onNavigate("Despesas", "Vencido")}><i className="attention-danger" /><span><strong>{expense.supplier}</strong><small>{expense.id} · despesa vencida</small></span><b>{brl.format(expense.amount)}</b></button>)}{partialCharges.map((charge) => <button type="button" key={charge.id} onClick={() => onNavigate("Cobranças", "Parcial")}><i className="attention-warning" /><span><strong>{charge.tenant}</strong><small>{charge.id} · baixa parcial</small></span><b>{brl.format(chargeBalance(charge))}</b></button>)}{overdueCharges.length + overdueExpenses.length + partialCharges.length === 0 && <CompactEmptyState mark="✓" tone="success" title="Operação sem urgências" description="Novas pendências financeiras aparecerão aqui em ordem de prioridade." />}</div>
-    </article>
-    <section className="dashboard-domain dashboard-domain-operation" aria-labelledby="dashboard-operation-title">
-      <header className="dashboard-domain-header"><span className="dashboard-domain-index" aria-hidden="true">01</span><div><p>Operação patrimonial</p><h2 id="dashboard-operation-title">Estrutura, contratos e ocupação</h2><small>Acompanhe o uso das unidades e a estrutura locável.</small></div></header>
-      <div className="dashboard-domain-content">
-        <section className="dashboard-kpis dashboard-kpis-three" aria-label="Indicadores da operação patrimonial">
-          <button type="button" className="dashboard-kpi kpi-revenue" onClick={() => onNavigate("Contratos")}><span>Receita contratada / mês</span><strong>{brl.format(monthlyContractedRevenue)}</strong><small>Valor-base dos contratos vigentes</small><i aria-hidden="true"><ArrowRight /></i></button>
-          <button type="button" className="dashboard-kpi kpi-available" onClick={() => onNavigate("Unidades")}><span>Unidades disponíveis</span><strong>{availableUnits}</strong><small>Espaços livres para locação</small><i aria-hidden="true"><ArrowRight /></i></button>
-          <button type="button" className="dashboard-kpi kpi-contracts" onClick={() => onNavigate("Contratos")}><span>Contratos ativos</span><strong>{contracts.length}</strong><small>Vínculos vigentes na base</small><i aria-hidden="true"><ArrowRight /></i></button>
-        </section>
-        <section className="dashboard-grid dashboard-grid-operation"><article className="dashboard-panel occupancy-panel">
-          <header className="dashboard-panel-header"><div><p className="eyebrow">Desempenho operacional</p><h2>Ocupação por carteira</h2></div></header>
-          <div className="occupancy-list">{portfolios.map((row) => <div className="occupancy-row" key={row.portfolio}><div><strong>{row.portfolio}</strong><span>{row.occupied} de {row.total} unidades</span></div><div className="occupancy-track" role="progressbar" aria-valuenow={row.rate} aria-valuemin={0} aria-valuemax={100} aria-label={`Ocupação de ${row.portfolio}`}><i style={{ width: `${row.rate}%` }} /></div><b>{row.rate}%</b></div>)}{portfolios.length === 0 && <CompactEmptyState mark="OP" title="Ocupação ainda sem dados" description="Cadastre carteiras e unidades para formar este panorama operacional." />}</div>
-          <button type="button" className="panel-link" onClick={() => onNavigate("Unidades")}>Ver todas as unidades <span aria-hidden="true"><ArrowRight /></span></button>
-        </article>{featuredAvailability && featuredProperty ? <article className="dashboard-property-spotlight"><img src={propertyCoverImages[featuredProperty.id] ?? fallbackPropertyCover} alt={`Fachada de ${featuredProperty.name}`} width="720" height="520" /><div className="dashboard-property-spotlight-top"><span>Oportunidade do patrimônio</span><b>{featuredAvailability.units.length} {featuredAvailability.units.length === 1 ? "unidade disponível" : "unidades disponíveis"}</b></div><div className="dashboard-property-spotlight-copy"><span>{featuredProperty.portfolio}</span><h2>{featuredProperty.name}</h2><p>{featuredProperty.address}</p><div>{featuredAvailability.units.map((unit) => <b key={unit.id}>{unit.name} · {decimal.format(unit.area)} m²</b>)}</div><button type="button" onClick={() => onNavigate("Unidades")}>Explorar disponibilidade <span aria-hidden="true">→</span></button></div></article> : <article className="dashboard-availability-empty"><CompactEmptyState mark="✓" tone="success" title="Patrimônio totalmente ocupado" description="Quando uma unidade ficar disponível, ela ganhará destaque visual neste espaço." /></article>}</section>
+  const attentionCount = overdueCharges.length + overdueExpenses.length + partialCharges.length;
+  return <div className="dashboard-view dashboard-pulse">
+    <header className="pulse-heading">
+      <div><p>Pulso financeiro · {dataBaseLabel}</p><h1 id="dashboard-title">Seu portfólio, em movimento.</h1><span>Receita, ocupação e prioridades conectadas numa única leitura.</span></div>
+      <span className={`pulse-health ${attentionCount ? "is-attention" : ""}`}><i aria-hidden="true" />{attentionCount ? `${attentionCount} ${attentionCount === 1 ? "prioridade" : "prioridades"}` : "Operação saudável"}</span>
+    </header>
+
+    <section className="pulse-top" aria-labelledby="dashboard-title">
+      <article className="pulse-result">
+        <span>Resultado projetado</span>
+        <strong className={projectedResult >= 0 ? undefined : "negative"}>{brl.format(projectedResult)}</strong>
+        <p>Saldo previsto da competência {currentCompetence}</p>
+        <span className="pulse-orbits" aria-hidden="true"><i /><i /><b /></span>
+        <dl>
+          <div><dt>Entradas previstas</dt><dd>{brl.format(currentPeriodBilled)}</dd></div>
+          <div><dt>Despesas registradas</dt><dd>{brl.format(currentPeriodExpenses)}</dd></div>
+          <div><dt>Caixa realizado</dt><dd className={realizedResult >= 0 ? undefined : "negative"}>{brl.format(realizedResult)}</dd></div>
+        </dl>
+      </article>
+      <div className="pulse-gauges">
+        <button type="button" className="pulse-gauge" onClick={() => onNavigate("Unidades")}>
+          <span className="pulse-ring pulse-ring-occupancy" style={{ "--pulse-progress": `${occupancyRate}%` } as CSSProperties}><b>{units.length ? `${occupancyRate}%` : "—"}</b></span>
+          <strong>Ocupação</strong><small>{occupiedUnits} de {units.length} unidades</small><i aria-hidden="true"><ArrowRight /></i>
+        </button>
+        <button type="button" className="pulse-gauge" onClick={() => onNavigate("Cobranças")}>
+          <span className="pulse-ring pulse-ring-collection" style={{ "--pulse-progress": `${collectionRate}%` } as CSSProperties}><b>{currentPeriodBilled ? `${collectionRate}%` : "—"}</b></span>
+          <strong>Recebimento</strong><small>{brl.format(currentPeriodReceived)} recebidos</small><i aria-hidden="true"><ArrowRight /></i>
+        </button>
       </div>
     </section>
-    <section className="dashboard-domain dashboard-domain-financial" aria-labelledby="dashboard-financial-title">
-      <header className="dashboard-domain-header"><span className="dashboard-domain-index" aria-hidden="true">02</span><div><p>Financeiro</p><h2 id="dashboard-financial-title">Recebíveis e despesas</h2><small>Compare entradas previstas, recebimentos e despesas.</small></div></header>
-      <div className="dashboard-domain-content">
-        <section className="dashboard-kpis dashboard-kpis-three" aria-label="Indicadores financeiros">
-          <button type="button" className="dashboard-kpi kpi-receivable" onClick={() => onNavigate("Cobranças")}><span>Saldo a receber</span><strong>{brl.format(receivableBalance)}</strong><small>{openCharges.length} cobranças em aberto</small><i aria-hidden="true"><ArrowRight /></i></button>
-          <button type="button" className="dashboard-kpi kpi-overdue" onClick={() => onNavigate("Cobranças", "Vencida")}><span>Recebíveis vencidos</span><strong>{brl.format(overdueReceivable)}</strong><small>{overdueCharges.length} {overdueCharges.length === 1 ? "cobrança exige" : "cobranças exigem"} atenção</small><i aria-hidden="true"><ArrowRight /></i></button>
-          <button type="button" className="dashboard-kpi kpi-payable" onClick={() => onNavigate("Despesas")}><span>Despesas</span><strong>{brl.format(payableBalance)}</strong><small>{openExpenses.length} despesas em aberto</small><i aria-hidden="true"><ArrowRight /></i></button>
-        </section>
-        <section className="dashboard-grid dashboard-grid-main">
-          <article className="dashboard-panel dashboard-cashflow">
-            <header className="dashboard-panel-header"><div><p className="eyebrow">Recebíveis por competência</p><h2>Previsto x recebido</h2></div><div className="chart-header-meta"><small>{monthlyRows.length} competências · até {chartLastCompetence}</small><div className="chart-legend"><span><i className="legend-billed" />Previsto</span><span><i className="legend-received" />Recebido</span></div></div></header>
-            <div className="competence-chart" role="img" aria-label={`Comparação entre valores previstos e recebidos por competência. ${monthlyRows.map((row) => `${row.competence}: previsto ${brl.format(row.billed)}, recebido ${brl.format(row.received)}`).join("; ")}`}><div className="chart-scale" aria-hidden="true"><span>{brlCompact(monthlyMax)}</span><span>{brlCompact(monthlyMax / 2)}</span><span>R$ 0</span></div><div className="chart-plot">{monthlyRows.map((row) => {
-              const groupRate = row.billed ? Math.round((row.received / row.billed) * 100) : 0;
-              return <div className="chart-group" key={row.competence} tabIndex={0} aria-label={`${row.competence}: previsto ${brl.format(row.billed)}, recebido ${brl.format(row.received)} (${groupRate}% recebido)`}><span className="chart-group-values" aria-hidden="true"><b>{brlCompact(row.billed)}</b><em>{brlCompact(row.received)}</em></span><div className="chart-bars"><i className="chart-bar chart-bar-billed" style={{ "--bar-height": `${(row.billed / monthlyMax) * 100}%` } as CSSProperties} /><i className="chart-bar chart-bar-received" style={{ "--bar-height": `${(row.received / monthlyMax) * 100}%` } as CSSProperties} /></div><strong>{row.competence}</strong><span className="chart-tooltip" role="tooltip" aria-hidden="true"><b>{row.competence}</b><span><i className="legend-billed" />Previsto<em>{brl.format(row.billed)}</em></span><span><i className="legend-received" />Recebido<em>{brl.format(row.received)}</em></span><span className="chart-tooltip-rate">{groupRate}% recebido</span></span></div>;
-            })}</div></div>
-            <footer className="dashboard-panel-footer"><span>Total previsto <strong>{brl.format(chartBilledTotal)}</strong></span><span>Total recebido <strong>{brl.format(chartReceivedTotal)}</strong></span><span>Taxa de recebimento <strong>{chartCollectionRate}%</strong></span></footer>
-          </article>
-          <article className="dashboard-panel dashboard-status-panel"><header className="dashboard-panel-header"><div><p className="eyebrow">Carteira de cobranças</p><h2>Situação atual</h2></div><span className="panel-meta">{openCharges.length} em aberto</span></header><div className="status-overview"><div className="status-bar-block"><div className="status-bar-total"><strong>{charges.length}</strong><span>{charges.length === 1 ? "cobrança na carteira" : "cobranças na carteira"}</span></div><div className="status-bar" role="img" aria-label={`Distribuição por situação: ${statusSegments.map((row) => `${row.count} ${row.status}`).join(", ") || "sem cobranças"}`}>{statusSegments.map((row) => <i key={row.status} style={{ flexGrow: row.count, background: statusColors[row.status] }} />)}{charges.length === 0 && <i className="status-bar-empty" />}</div></div><div className="status-breakdown">{statusSegments.map((row) => <button type="button" key={row.status} onClick={() => onNavigate("Cobranças", row.status)}><i aria-hidden="true" style={{ background: statusColors[row.status] }} /><span>{row.status}</span><strong>{row.count}</strong></button>)}{charges.length === 0 && <CompactEmptyState mark="CO" tone="charge" title="Sem cobranças no período" description="A distribuição por situação será formada após a primeira competência." />}</div></div></article>
-        </section>
-      </div>
+
+    <section className="pulse-decision-grid" aria-label="Decisões da competência">
+      <article className="pulse-panel pulse-chart-panel">
+        <header><div><span>Fluxo da competência</span><h2>Previsto × recebido</h2></div><div className="chart-legend"><span><i className="legend-billed" />Previsto</span><span><i className="legend-received" />Recebido</span></div></header>
+        {monthlyRows.length ? <div className="competence-chart" role="img" aria-label={`Comparação entre valores previstos e recebidos por competência. ${monthlyRows.map((row) => `${row.competence}: previsto ${brl.format(row.billed)}, recebido ${brl.format(row.received)}`).join("; ")}`}><div className="chart-scale" aria-hidden="true"><span>{brlCompact(monthlyMax)}</span><span>{brlCompact(monthlyMax / 2)}</span><span>R$ 0</span></div><div className="chart-plot" style={{ "--chart-columns": Math.max(monthlyRows.length, 1) } as CSSProperties}>{monthlyRows.map((row) => {
+          const groupRate = row.billed ? Math.round((row.received / row.billed) * 100) : 0;
+          return <div className="chart-group" key={row.competence} tabIndex={0} aria-label={`${row.competence}: previsto ${brl.format(row.billed)}, recebido ${brl.format(row.received)} (${groupRate}% recebido)`}><span className="chart-group-values" aria-hidden="true"><b>{brlCompact(row.billed)}</b><em>{brlCompact(row.received)}</em></span><div className="chart-bars"><i className="chart-bar chart-bar-billed" style={{ "--bar-height": `${(row.billed / monthlyMax) * 100}%` } as CSSProperties} /><i className="chart-bar chart-bar-received" style={{ "--bar-height": `${(row.received / monthlyMax) * 100}%` } as CSSProperties} /></div><strong aria-hidden="true"><b>{row.competence}</b><em>{row.competence.replace(/\/\d{2}(\d{2})$/, "/$1")}</em></strong><span className="chart-tooltip" role="tooltip" aria-hidden="true"><b>{row.competence}</b><span><i className="legend-billed" />Previsto<em>{brl.format(row.billed)}</em></span><span><i className="legend-received" />Recebido<em>{brl.format(row.received)}</em></span><span className="chart-tooltip-rate">{groupRate}% recebido</span></span></div>;
+        })}</div></div> : <CompactEmptyState mark="FL" title="Fluxo ainda sem histórico" description="As competências aparecerão aqui após o primeiro faturamento." />}
+        <footer><span>Total previsto <strong>{brl.format(chartBilledTotal)}</strong></span><span>Total recebido <strong>{brl.format(chartReceivedTotal)}</strong></span><span>Taxa <strong>{chartCollectionRate}%</strong></span></footer>
+      </article>
+
+      <article className="pulse-panel pulse-priorities" aria-labelledby="dashboard-priority-title">
+        <header><div><span>Prioridades de hoje</span><h2 id="dashboard-priority-title">Valores que exigem atenção</h2></div><b>{attentionCount ? brl.format(priorityValue) : "Em dia"}</b></header>
+        <div className="attention-list financial-attention">{overdueCharges.map((charge) => <button type="button" key={charge.id} onClick={() => onNavigate("Cobranças", "Vencida")}><i className="attention-danger" /><span><strong>{charge.tenant}</strong><small>{charge.id} · cobrança vencida</small></span><b>{brl.format(chargeBalance(charge))}</b></button>)}{overdueExpenses.map((expense) => <button type="button" key={expense.id} onClick={() => onNavigate("Despesas", "Vencido")}><i className="attention-danger" /><span><strong>{expense.supplier}</strong><small>{expense.id} · despesa vencida</small></span><b>{brl.format(expense.amount)}</b></button>)}{partialCharges.map((charge) => <button type="button" key={charge.id} onClick={() => onNavigate("Cobranças", "Parcial")}><i className="attention-warning" /><span><strong>{charge.tenant}</strong><small>{charge.id} · baixa parcial</small></span><b>{brl.format(chargeBalance(charge))}</b></button>)}{attentionCount === 0 && <CompactEmptyState mark="✓" tone="success" title="Operação sem urgências" description="Novas pendências financeiras aparecerão aqui em ordem de prioridade." />}</div>
+      </article>
+
+      <article className="pulse-panel pulse-property">
+        <header><div><span>Imóvel em destaque</span><h2>{featuredProperty?.name ?? "Patrimônio ocupado"}</h2></div><b>{availableUnits} {availableUnits === 1 ? "disponível" : "disponíveis"}</b></header>
+        {featuredAvailability && featuredProperty ? <div className="pulse-property-body"><img src={propertyCoverImages[featuredProperty.id] ?? fallbackPropertyCover} alt={`Fachada de ${featuredProperty.name}`} width="420" height="320" /><div><span>{featuredProperty.portfolio}</span><p>{featuredProperty.address}</p><small>{featuredAvailability.units.length} {featuredAvailability.units.length === 1 ? "unidade livre" : "unidades livres"} neste imóvel</small><div aria-label={`${occupancyRate}% de ocupação geral`}><i style={{ width: `${occupancyRate}%` }} /></div><button type="button" onClick={() => onNavigate("Unidades")}>Explorar disponibilidade <ArrowRight aria-hidden="true" /></button></div></div> : <CompactEmptyState mark="✓" tone="success" title="Patrimônio totalmente ocupado" description="Quando uma unidade ficar disponível, ela ganhará destaque neste espaço." />}
+      </article>
     </section>
-  </>;
+
+    <section className="pulse-metric-strip" aria-label="Indicadores operacionais">
+      <button type="button" onClick={() => onNavigate("Contratos")}><span><BadgeDollarSign aria-hidden="true" />Receita contratada / mês</span><strong>{brl.format(monthlyContractedRevenue)}</strong><small>Valor-base dos contratos vigentes</small></button>
+      <button type="button" onClick={() => onNavigate("Unidades")}><span><DoorOpen aria-hidden="true" />Unidades disponíveis</span><strong>{availableUnits}</strong><small>de {units.length} unidades cadastradas</small></button>
+      <button type="button" onClick={() => onNavigate("Contratos")}><span><FileSignature aria-hidden="true" />Contratos ativos</span><strong>{contracts.length}</strong><small>Vínculos vigentes na base</small></button>
+      <button type="button" onClick={() => onNavigate("Cobranças")}><span><WalletCards aria-hidden="true" />Saldo a receber</span><strong>{brl.format(receivableBalance)}</strong><small>{openCharges.length} {openCharges.length === 1 ? "cobrança em aberto" : "cobranças em aberto"}</small></button>
+      <button type="button" className="is-danger" onClick={() => onNavigate("Cobranças", "Vencida")}><span><TriangleAlert aria-hidden="true" />Recebíveis vencidos</span><strong>{brl.format(overdueReceivable)}</strong><small>{overdueCharges.length} {overdueCharges.length === 1 ? "cobrança exige" : "cobranças exigem"} atenção</small></button>
+      <button type="button" onClick={() => onNavigate("Despesas")}><span><ReceiptText aria-hidden="true" />Despesas em aberto</span><strong>{brl.format(payableBalance)}</strong><small>{openExpenses.length} {openExpenses.length === 1 ? "despesa pendente" : "despesas pendentes"}</small></button>
+    </section>
+
+    <section className="pulse-detail-grid" aria-label="Detalhes do portfólio">
+      <article className="pulse-panel"><header><div><span>Operação patrimonial</span><h2>Ocupação por carteira</h2></div><b>{portfolios.length} {portfolios.length === 1 ? "carteira" : "carteiras"}</b></header><div className="occupancy-list">{portfolios.map((row) => <div className="occupancy-row" key={row.portfolio}><div><strong>{row.portfolio}</strong><span>{row.occupied} de {row.total} unidades</span></div><div className="occupancy-track" role="progressbar" aria-valuenow={row.rate} aria-valuemin={0} aria-valuemax={100} aria-label={`Ocupação de ${row.portfolio}`}><i style={{ width: `${row.rate}%` }} /></div><b>{row.rate}%</b></div>)}{portfolios.length === 0 && <CompactEmptyState mark="OP" title="Ocupação ainda sem dados" description="Cadastre carteiras e unidades para formar este panorama operacional." />}</div><button type="button" className="panel-link" onClick={() => onNavigate("Unidades")}>Ver todas as unidades <span aria-hidden="true"><ArrowRight /></span></button></article>
+      <article className="pulse-panel"><header><div><span>Financeiro</span><h2>Carteira de cobranças</h2></div><b>{openCharges.length} em aberto</b></header><div className="status-overview"><div className="status-bar-block"><div className="status-bar-total"><strong>{charges.length}</strong><span>{charges.length === 1 ? "cobrança na carteira" : "cobranças na carteira"}</span></div><div className="status-bar" role="img" aria-label={`Distribuição por situação: ${statusSegments.map((row) => `${row.count} ${row.status}`).join(", ") || "sem cobranças"}`}>{statusSegments.map((row) => <i key={row.status} style={{ flexGrow: row.count, background: statusColors[row.status] }} />)}{charges.length === 0 && <i className="status-bar-empty" />}</div></div><div className="status-breakdown">{statusSegments.map((row) => <button type="button" key={row.status} onClick={() => onNavigate("Cobranças", row.status)}><i aria-hidden="true" style={{ background: statusColors[row.status] }} /><span>{row.status}</span><strong>{row.count}</strong></button>)}{charges.length === 0 && <CompactEmptyState mark="CO" tone="charge" title="Sem cobranças no período" description="A distribuição por situação será formada após a primeira competência." />}</div></div></article>
+    </section>
+  </div>;
 }
 
 function ChargesPage({ charges: rows, summaryCharges, negotiations, total, search, setSearch, portfolioFilter, setPortfolioFilter, statusFilter, setStatusFilter, onOpen, onNew, onReport }: { charges: Charge[]; summaryCharges: Charge[]; negotiations: Record<string, ChargeNegotiation>; total: number; search: string; setSearch: (value: string) => void; portfolioFilter: string; setPortfolioFilter: (value: string) => void; statusFilter: string; setStatusFilter: (value: string) => void; onOpen: (charge: Charge) => void; onNew: () => void; onReport: () => void }) {
@@ -2481,13 +2602,13 @@ function ChargesPage({ charges: rows, summaryCharges, negotiations, total, searc
   const clearChargeFilters = () => { setSearch(""); setPortfolioFilter("Todas as carteiras"); setStatusFilter("Todas"); };
   const cardStatuses = ["Vencida", "Próxima", "Negociada"];
 
-  return <>
+  return <div className="charges-page">
     <PageHeading eyebrow="Gestão de recebíveis" title="Cobranças" description="Priorize valores em risco, acompanhe acordos e registre recebimentos por competência." action="Nova cobrança" onAction={onNew} />
     <section className="charge-command-overview" aria-label="Indicadores de cobranças">
       <div className="charge-command-balance"><span>Saldo em acompanhamento</span><strong>{brl.format(pending)}</strong><small>{pendingCharges.length} {pendingCharges.length === 1 ? "cobrança ativa" : "cobranças ativas"}</small><div><span><b>{collectionRate}% recebido</b><small>{brl.format(totalReceived)} de {brl.format(totalBilled)}</small></span><i aria-hidden="true"><b style={{ width: `${collectionRate}%` }} /></i></div></div>
-      <button type="button" className="charge-command-card charge-command-overdue" aria-pressed={statusFilter === "Vencida"} onClick={() => toggleStatus("Vencida")} title="Filtrar cobranças vencidas"><span>Vencidas</span><strong>{countByStatus("Vencida")}</strong><small>{brl.format(overdueBalance)} em risco</small><i aria-hidden="true"><TriangleAlert /></i></button>
-      <button type="button" className="charge-command-card charge-command-upcoming" aria-pressed={statusFilter === "Próxima"} onClick={() => toggleStatus("Próxima")} title="Filtrar cobranças próximas"><span>Próximas</span><strong>{countByStatus("Próxima")}</strong><small>{brl.format(upcomingBalance)} a vencer</small><i aria-hidden="true"><CalendarClock /></i></button>
-      <button type="button" className="charge-command-card charge-command-negotiated" aria-pressed={statusFilter === "Negociada"} onClick={() => toggleStatus("Negociada")} title="Filtrar cobranças negociadas"><span>Em negociação</span><strong>{countByStatus("Negociada")}</strong><small>{brl.format(negotiatedBalance)} acordados</small><i aria-hidden="true"><Handshake /></i></button>
+      <button type="button" className="charge-command-card charge-command-overdue" aria-pressed={statusFilter === "Vencida"} onClick={() => toggleStatus("Vencida")} title="Filtrar cobranças vencidas"><span>Vencidas</span><strong>{countByStatus("Vencida")}</strong><small>{brl.format(overdueBalance)} em risco</small><span className="structure-overview-icon" aria-hidden="true"><TriangleAlert /></span></button>
+      <button type="button" className="charge-command-card charge-command-upcoming" aria-pressed={statusFilter === "Próxima"} onClick={() => toggleStatus("Próxima")} title="Filtrar cobranças próximas"><span>Próximas</span><strong>{countByStatus("Próxima")}</strong><small>{brl.format(upcomingBalance)} a vencer</small><span className="structure-overview-icon" aria-hidden="true"><CalendarClock /></span></button>
+      <button type="button" className="charge-command-card charge-command-negotiated" aria-pressed={statusFilter === "Negociada"} onClick={() => toggleStatus("Negociada")} title="Filtrar cobranças negociadas"><span>Em negociação</span><strong>{countByStatus("Negociada")}</strong><small>{brl.format(negotiatedBalance)} acordados</small><span className="structure-overview-icon" aria-hidden="true"><Handshake /></span></button>
     </section>
     <TableSection toolbar={<><SearchBar value={search} onChange={setSearch} placeholder="Buscar por contrato, unidade, locatário ou item" /><PortfolioFilter value={portfolioFilter} onChange={setPortfolioFilter} /><FilterSelect label="Filtrar por situação" value={cardStatuses.includes(statusFilter) ? "Todas" : statusFilter} onChange={setStatusFilter} active={statusFilter !== "Todas" && !cardStatuses.includes(statusFilter)}><option>Todas</option><option>Em aberto</option><option>Parcial</option><option>Recebida</option></FilterSelect>{hasChargeFilters && <button type="button" className="charge-clear-filters button-with-icon" onClick={clearChargeFilters}><X aria-hidden="true" />Limpar filtros</button>}<button type="button" className="secondary-button report-export-button button-with-icon" onClick={onReport}><span className="report-export-icon" aria-hidden="true"><ArrowDownToLine /></span>Exportar relatório</button><button type="button" className="primary-button charge-mobile-new button-with-icon" onClick={onNew}><Plus aria-hidden="true" />Nova cobrança</button></>} footer={<><span>{rows.length} de {total} cobranças</span><span>Inclusão, negociação e baixa manuais</span></>}>
       {rows.length > 0 ? <div className="charge-ledger" aria-label="Cobranças cadastradas">{rows.map((charge) => {
@@ -2507,7 +2628,7 @@ function ChargesPage({ charges: rows, summaryCharges, negotiations, total, searc
         </button>;
       })}</div> : <EmptyState filtered={hasChargeFilters} entity="cobrança" mark="CO" tone="charge" eyebrow="Primeira competência" title="Transforme contratos em recebíveis" description="Crie a primeira cobrança para acompanhar vencimentos, baixas e negociações em um único fluxo." action="Nova cobrança" onAction={onNew} onClear={clearChargeFilters} />}
     </TableSection>
-  </>;
+  </div>;
 }
 
 function ExpenseStatusBadge({ status }: { status: ExpenseStatus }) {
@@ -2577,13 +2698,13 @@ function ExpensesPage({ rows, total, categories, search, setSearch, statusFilter
     setSortKey(nextKey);
     setSortDirection(nextDirection);
   };
-  return <>
+  return <div className="expenses-page">
     <PageHeading eyebrow="Contas a pagar" title="Despesas" description="Antecipe vencimentos, controle compromissos e acompanhe pagamentos em uma visão financeira." action="Nova despesa" onAction={onNew} />
     <section className="expense-command-overview" aria-label="Resumo financeiro das despesas" aria-live="polite">
       <div className="expense-command-payable"><span>Total a pagar</span><strong>{brl.format(totalPayable)}</strong><small>{openAccounts} {openAccounts === 1 ? "compromisso em aberto" : "compromissos em aberto"}</small><div><span><b>{paymentRate}% pago</b><small>{brl.format(totalPaid)} de {brl.format(totalCommitted)}</small></span><i aria-hidden="true"><b style={{ width: `${paymentRate}%` }} /></i></div></div>
-      <button type="button" className="expense-command-card expense-command-overdue" aria-pressed={statusFilter === "Vencido"} onClick={() => toggleExpenseStatus("Vencido")}><span>Em atraso</span><strong>{brl.format(totalOverdue)}</strong><small>{overdueAccounts} {overdueAccounts === 1 ? "despesa vencida" : "despesas vencidas"}</small><i aria-hidden="true"><TriangleAlert /></i></button>
-      <button type="button" className="expense-command-card expense-command-paid" aria-pressed={statusFilter === "Pago"} onClick={() => toggleExpenseStatus("Pago")}><span>Total pago</span><strong>{brl.format(totalPaid)}</strong><small>{paidAccounts} {paidAccounts === 1 ? "despesa quitada" : "despesas quitadas"}</small><i aria-hidden="true"><CircleCheck /></i></button>
-      <button type="button" className="expense-command-card expense-command-upcoming" aria-pressed={upcomingOnly} onClick={toggleUpcoming}><span>Próximos 7 dias</span><strong>{nextDue}</strong><small>vencimentos a priorizar</small><i aria-hidden="true"><CalendarClock /></i></button>
+      <button type="button" className="expense-command-card expense-command-overdue" aria-pressed={statusFilter === "Vencido"} onClick={() => toggleExpenseStatus("Vencido")}><span>Em atraso</span><strong>{brl.format(totalOverdue)}</strong><small>{overdueAccounts} {overdueAccounts === 1 ? "despesa vencida" : "despesas vencidas"}</small><span className="structure-overview-icon" aria-hidden="true"><TriangleAlert /></span></button>
+      <button type="button" className="expense-command-card expense-command-paid" aria-pressed={statusFilter === "Pago"} onClick={() => toggleExpenseStatus("Pago")}><span>Total pago</span><strong>{brl.format(totalPaid)}</strong><small>{paidAccounts} {paidAccounts === 1 ? "despesa quitada" : "despesas quitadas"}</small><span className="structure-overview-icon" aria-hidden="true"><CircleCheck /></span></button>
+      <button type="button" className="expense-command-card expense-command-upcoming" aria-pressed={upcomingOnly} onClick={toggleUpcoming}><span>Próximos 7 dias</span><strong>{nextDue}</strong><small>vencimentos a priorizar</small><span className="structure-overview-icon" aria-hidden="true"><CalendarClock /></span></button>
     </section>
     <TableSection toolbar={<><SearchBar value={search} onChange={setSearch} placeholder="Buscar por fornecedor, descrição ou despesa" /><FilterSelect label="Filtrar despesas por status" value={statusFilter} onChange={handleExpenseStatusChange} active={statusFilter !== "Todas" || upcomingOnly}><option>Todas</option><option>Pendente</option><option>Pago</option><option>Vencido</option></FilterSelect><FilterSelect label="Filtrar despesas por categoria" value={categoryFilter} onChange={setCategoryFilter} active={categoryFilter !== "Todas as categorias"}><option>Todas as categorias</option>{categories.map((category) => <option key={category}>{category}</option>)}</FilterSelect><FilterSelect label="Ordenar despesas" value={`${sortKey}:${sortDirection}`} onChange={selectSort} active={`${sortKey}:${sortDirection}` !== "urgent:asc"} variant="sort" wide><option value="urgent:asc">Mais urgentes</option><option value="due:asc">Vencimento: mais próximo</option><option value="due:desc">Vencimento: mais distante</option><option value="amount:desc">Valor: maior primeiro</option><option value="amount:asc">Valor: menor primeiro</option><option value="supplier:asc">Fornecedor: A–Z</option><option value="supplier:desc">Fornecedor: Z–A</option><option value="status:asc">Status: críticos primeiro</option><option value="status:desc">Status: pagos primeiro</option></FilterSelect><button type="button" className="secondary-button expense-clear-filters button-with-icon" onClick={clearExpenseFilters} disabled={!hasExpenseFilters}><RotateCcw aria-hidden="true" />Limpar filtros</button><button type="button" className="primary-button expense-mobile-new button-with-icon" onClick={onNew}><Plus aria-hidden="true" />Nova despesa</button></>} footer={<><span>{sortedRows.length} de {total} despesas</span><span>{hasExpenseFilters ? "Resumo do resultado filtrado" : "Visão geral da base"}</span></>}>
       {sortedRows.length > 0 ? <div className="expense-ledger" aria-label="Despesas cadastradas">{sortedRows.map((expense) => {
@@ -2599,28 +2720,31 @@ function ExpensesPage({ rows, total, categories, search, setSearch, statusFilter
         </button>;
       })}</div> : <EmptyState filtered={hasExpenseFilters} entity="despesa" mark="DE" tone="expense" eyebrow="Controle financeiro" title="Registre o primeiro compromisso" description="Inclua uma despesa para antecipar vencimentos e acompanhar o ciclo de pagamentos da operação." action="Nova despesa" onAction={onNew} onClear={clearExpenseFilters} />}
     </TableSection>
-  </>;
+  </div>;
 }
 
 function PortfoliosPage({ portfolios, properties, units, search, setSearch, onNew, onEdit, onViewProperties }: { portfolios: Portfolio[]; properties: Property[]; units: Unit[]; search: string; setSearch: (value: string) => void; onNew: () => void; onEdit: (portfolio: Portfolio) => void; onViewProperties: (portfolio: Portfolio) => void }) {
   const [view, setView] = useState<"cards" | "table">("cards");
-  const query = search.trim().toLocaleLowerCase("pt-BR");
+  const normalizePortfolioSearch = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").trim();
+  const query = normalizePortfolioSearch(search);
   const documentQuery = query.replace(/\D/g, "");
-  const rows = portfolios.filter((portfolio) => `${portfolio.id} ${portfolio.name} ${portfolio.holder} ${portfolio.document}`.toLocaleLowerCase("pt-BR").includes(query) || (/^[\d.\s/-]+$/.test(query) && documentQuery.length > 0 && portfolio.document.replace(/\D/g, "").includes(documentQuery)));
+  const rows = portfolios.filter((portfolio) => normalizePortfolioSearch(`${portfolio.id} ${portfolio.name} ${portfolio.holder} ${portfolio.document}`).includes(query) || (/^[\d.\s/-]+$/.test(query) && documentQuery.length > 0 && portfolio.document.replace(/\D/g, "").includes(documentQuery)));
   const occupiedUnits = units.filter((unit) => unit.occupied).length;
+  const availableUnits = units.length - occupiedUnits;
   const occupancy = units.length ? Math.round((occupiedUnits / units.length) * 100) : 0;
 
   return <div className="portfolios-page">
     <PageHeading eyebrow="Estrutura patrimonial" title="Carteiras" description="Organize a titularidade e acompanhe os imóveis e a ocupação de cada carteira." action="Nova carteira" onAction={onNew} />
 
     <section className="portfolio-overview" aria-label="Visão consolidada das carteiras">
-      <div className="portfolio-overview-intro"><span>Visão consolidada</span><strong>{properties.length} {properties.length === 1 ? "imóvel" : "imóveis"} <b>em gestão</b></strong><small>Patrimônio distribuído em {portfolios.length} {portfolios.length === 1 ? "carteira" : "carteiras"}.</small></div>
-      <div className="portfolio-overview-metric"><span>Carteiras</span><strong>{portfolios.length}</strong><small>cadastradas</small></div>
-      <div className="portfolio-overview-metric"><span>Unidades</span><strong>{units.length}</strong><small>{units.length - occupiedUnits} disponíveis</small></div>
-      <div className="portfolio-overview-occupancy"><span>Ocupação geral</span><strong>{units.length ? `${occupancy}%` : "—"}</strong><small>{units.length ? `${occupiedUnits} de ${units.length} unidades` : "Sem unidades"}</small><i aria-hidden="true"><b style={{ width: `${occupancy}%` }} /></i></div>
+      <div className="portfolio-overview-intro"><span>Mapa patrimonial <b>Base consolidada</b></span><strong><em>{properties.length}</em> {properties.length === 1 ? "imóvel" : "imóveis"} <b>sob gestão</b></strong><small>Estrutura distribuída em {portfolios.length} {portfolios.length === 1 ? "carteira ativa" : "carteiras ativas"}.</small><div aria-hidden="true"><i /><i /><i /></div></div>
+      <div className="portfolio-overview-metric"><i aria-hidden="true"><BriefcaseBusiness /></i><span>Carteiras</span><strong>{portfolios.length}</strong><small>núcleos patrimoniais</small></div>
+      <div className="portfolio-overview-metric"><i aria-hidden="true"><DoorOpen /></i><span>Disponibilidade</span><strong>{availableUnits}</strong><small>de {units.length} unidades livres</small></div>
+      <div className="portfolio-overview-occupancy"><i aria-hidden="true"><Landmark /></i><span>Ocupação geral</span><strong>{units.length ? `${occupancy}%` : "—"}</strong><small>{units.length ? `${occupiedUnits} de ${units.length} unidades` : "Sem unidades"}</small><span className="portfolio-overview-progress" aria-hidden="true"><b style={{ width: `${occupancy}%` }} /></span></div>
     </section>
 
     <section className="portfolio-controls" aria-label="Busca e visualização de carteiras">
+      <div className="portfolio-controls-heading"><span>Inventário</span><strong>Carteiras cadastradas</strong></div>
       <div className="portfolio-search"><SearchBar value={search} onChange={setSearch} placeholder="Carteira, titular ou CPF/CNPJ" />{search && <button type="button" onClick={() => setSearch("")} aria-label="Limpar busca de carteiras"><X aria-hidden="true" /></button>}</div>
       <span role="status">{rows.length} de {portfolios.length} {portfolios.length === 1 ? "carteira" : "carteiras"}</span>
       <div className="portfolio-view-switch" role="group" aria-label="Forma de visualização"><button type="button" aria-pressed={view === "cards"} aria-controls="portfolio-results" onClick={() => setView("cards")}><LayoutDashboard aria-hidden="true" />Cards</button><button type="button" aria-pressed={view === "table"} aria-controls="portfolio-results" onClick={() => setView("table")}><ClipboardList aria-hidden="true" />Tabela</button></div>
@@ -2634,16 +2758,18 @@ function PortfoliosPage({ portfolios, properties, units, search, setSearch, onNe
       const portfolioOccupancy = portfolioUnits.length ? Math.round((portfolioOccupied / portfolioUnits.length) * 100) : 0;
       const monogram = portfolio.name.split(" ").map((word) => word[0]).join("").slice(0, 2).toUpperCase();
       const tone = portfolios.indexOf(portfolio) % 2 === 0 ? "atlas" : "horizon";
+      const portfolioPosition = String(portfolios.indexOf(portfolio) + 1).padStart(2, "0");
 
       return <article className={`portfolio-card portfolio-card-${tone}`} key={portfolio.id} aria-labelledby={`portfolio-title-${portfolio.id}`}>
-        {portfolioProperties.length > 0 ? <div className={`portfolio-gallery portfolio-gallery-${Math.min(portfolioProperties.length, 3)}`}>
-          {portfolioProperties.slice(0, 3).map((property) => <span key={property.id}><img src={propertyCoverImages[property.id] ?? fallbackPropertyCover} alt={`${property.name}, imóvel de ${portfolio.name}`} width="640" height="400" loading="lazy" /></span>)}
+        {portfolioProperties.length > 0 ? <div className="portfolio-gallery">
+          <span><img src={propertyCoverImages[portfolioProperties[0].id] ?? fallbackPropertyCover} alt={`${portfolioProperties[0].name}, imóvel de ${portfolio.name}`} width="640" height="560" loading="lazy" /></span>
           <span className="portfolio-card-id">{portfolio.id}</span>
           <span className="portfolio-card-monogram" aria-hidden="true">{monogram}</span>
+          <span className="portfolio-gallery-caption"><small>Posição / {portfolioPosition}</small><strong>{portfolioProperties.length} {portfolioProperties.length === 1 ? "imóvel vinculado" : "imóveis vinculados"}</strong></span>
         </div> : <div className="portfolio-empty-cover"><span>{monogram}</span><strong>Carteira pronta para receber imóveis</strong><small>Cadastre um imóvel e vincule-o a esta carteira.</small></div>}
 
         <div className="portfolio-card-body">
-          <header><h2 id={`portfolio-title-${portfolio.id}`}>{portfolio.name}</h2><button type="button" className="secondary-button portfolio-edit button-with-icon" aria-label={`Editar ${portfolio.name}`} onClick={() => onEdit(portfolio)}><PencilLine aria-hidden="true" />Editar</button></header>
+          <header><div><span className="portfolio-card-kicker">Carteira / {portfolioPosition}</span><h2 id={`portfolio-title-${portfolio.id}`}>{portfolio.name}</h2></div><button type="button" className="secondary-button portfolio-edit button-with-icon" aria-label={`Editar ${portfolio.name}`} onClick={() => onEdit(portfolio)}><PencilLine aria-hidden="true" />Editar</button></header>
           <div className="portfolio-holder"><span>Titular</span><strong>{portfolio.holder}</strong><small>{portfolio.document.replace(/\D/g, "").length === 11 ? "CPF" : "CNPJ"} · {portfolio.document}</small></div>
           <div className="portfolio-card-metrics">
             <span>Imóveis<strong>{portfolioProperties.length}</strong></span>
@@ -2667,7 +2793,7 @@ function PropertiesPage({ properties, units, search, setSearch, portfolioFilter,
   const query = normalizeSearch(search);
   const hasFilters = Boolean(query || portfolioFilter !== "Todas as carteiras");
   const clearFilters = () => { setSearch(""); setPortfolioFilter("Todas as carteiras"); };
-  const rows = properties.filter((property) => normalizeSearch(`${property.name} ${property.address} ${property.id} ${property.portfolio}`).includes(query) && (portfolioFilter === "Todas as carteiras" || property.portfolio === portfolioFilter));
+  const rows = useIncompleteFirst("imoveis", properties.filter((property) => normalizeSearch(`${property.name} ${property.address} ${property.id} ${property.portfolio}`).includes(query) && (portfolioFilter === "Todas as carteiras" || property.portfolio === portfolioFilter)));
   const visibleUnits = units.filter((unit) => rows.some((property) => property.name === unit.property && property.portfolio === unit.portfolio));
   const occupiedUnits = visibleUnits.filter((unit) => unit.occupied).length;
   const availableUnits = visibleUnits.length - occupiedUnits;
@@ -2677,10 +2803,10 @@ function PropertiesPage({ properties, units, search, setSearch, portfolioFilter,
 
   return <div className="properties-page"><PageHeading eyebrow="Estrutura patrimonial" title="Imóveis" description="Explore os empreendimentos, consulte a ocupação e acesse os dados de cada imóvel." action="Novo imóvel" onAction={onNew} />
     <section className="property-insight-strip" aria-label="Resumo dos imóveis exibidos">
-      <div className="property-insight-main"><span>{hasFilters ? "Resultado dos filtros" : "Patrimônio em foco"}</span><strong>{rows.length} {rows.length === 1 ? "imóvel" : "imóveis"}</strong><small>Em {visiblePortfolios} {visiblePortfolios === 1 ? "carteira" : "carteiras"}</small></div>
-      <div><span>Unidades</span><strong>{visibleUnits.length}</strong><small>estrutura locável</small></div>
-      <div className="property-insight-available"><span>Disponíveis</span><strong>{availableUnits}</strong><small>unidades livres</small></div>
-      <div className="property-insight-occupancy"><span>Ocupação</span><strong>{visibleUnits.length ? `${occupancy}%` : "—"}</strong><small>{visibleUnits.length ? `${occupiedUnits} de ${visibleUnits.length} ocupadas` : "sem unidades"}</small><i aria-hidden="true"><b style={{ width: `${occupancy}%` }} /></i></div>
+      <div className="property-insight-main"><span>{hasFilters ? "Resultado dos filtros" : "Patrimônio em foco"}</span><strong><em>{rows.length}</em> {rows.length === 1 ? "imóvel" : "imóveis"}</strong><small>Em {visiblePortfolios} {visiblePortfolios === 1 ? "carteira" : "carteiras"}</small><div className="structure-overview-spark" aria-hidden="true"><i /><i /><i /></div></div>
+      <div><i className="structure-overview-icon" aria-hidden="true"><DoorOpen /></i><span>Unidades</span><strong>{visibleUnits.length}</strong><small>estrutura locável</small></div>
+      <div className="property-insight-available"><i className="structure-overview-icon" aria-hidden="true"><KeyRound /></i><span>Disponíveis</span><strong>{availableUnits}</strong><small>unidades livres</small></div>
+      <div className="property-insight-occupancy"><i className="structure-overview-icon" aria-hidden="true"><Landmark /></i><span>Ocupação</span><strong>{visibleUnits.length ? `${occupancy}%` : "—"}</strong><small>{visibleUnits.length ? `${occupiedUnits} de ${visibleUnits.length} ocupadas` : "sem unidades"}</small><i className="structure-overview-progress" aria-hidden="true"><b style={{ width: `${occupancy}%` }} /></i></div>
     </section>
     <TableSection toolbar={<><SearchBar value={search} onChange={setSearch} placeholder="Buscar imóvel, endereço ou ID" /><PortfolioFilter value={portfolioFilter} onChange={setPortfolioFilter} /><div className="property-toolbar-end">{hasFilters && <button type="button" className="property-clear-filters" onClick={clearFilters}><X aria-hidden="true" />Limpar filtros</button>}<div className="property-view-switch" role="group" aria-label="Forma de visualização"><button type="button" aria-pressed={view === "cards"} aria-controls="property-results" onClick={() => setView("cards")}><LayoutDashboard aria-hidden="true" />Cards</button><button type="button" aria-pressed={view === "table"} aria-controls="property-results" onClick={() => setView("table")}><ClipboardList aria-hidden="true" />Tabela</button></div></div></>} footer={<><span>{rows.length} de {properties.length} imóveis</span><span>Imagens ilustrativas</span></>}>
       <div id="property-results">
@@ -2698,6 +2824,7 @@ function PropertiesPage({ properties, units, search, setSearch, portfolioFilter,
           </span>
           <span className="property-card-body">
             <strong>{property.name}</strong>
+            <MissingDataBadge entidade="imoveis" id={property.databaseId} />
             <span className="property-card-address"><i aria-hidden="true" />{property.address}</span>
             <span className="property-card-meta">
               <b>{property.portfolio}</b>
@@ -2718,7 +2845,7 @@ function PropertiesPage({ properties, units, search, setSearch, portfolioFilter,
           const propertyOccupied = propertyUnits.filter((unit) => unit.occupied).length;
           const propertyOccupancy = propertyUnits.length ? Math.round((propertyOccupied / propertyUnits.length) * 100) : 0;
           return <tr key={property.id}>
-            <td className="properties-table-name"><strong>{property.name}</strong><small>{property.id}</small></td>
+            <td className="properties-table-name"><strong>{property.name}</strong><small>{property.id}</small><MissingDataBadge entidade="imoveis" id={property.databaseId} /></td>
             <td>{property.address}</td>
             <td>{property.portfolio}</td>
             <td>{propertyUnits.length}</td>
@@ -2739,7 +2866,7 @@ function UnitsPage({ units, properties, search, setSearch, portfolioFilter, setP
   const query = normalizeSearch(search);
   const hasFilters = Boolean(query || portfolioFilter !== "Todas as carteiras" || availabilityFilter !== "Todas");
   const clearFilters = () => { setSearch(""); setPortfolioFilter("Todas as carteiras"); setAvailabilityFilter("Todas"); };
-  const rows = units.filter((unit) => normalizeSearch(`${unit.name} ${unit.property} ${unit.id} ${unit.portfolio} ${unit.code ?? ""}`).includes(query) && (portfolioFilter === "Todas as carteiras" || unit.portfolio === portfolioFilter) && (availabilityFilter === "Todas" || (availabilityFilter === "Ocupadas" ? unit.occupied : !unit.occupied)));
+  const rows = useIncompleteFirst("unidades", units.filter((unit) => normalizeSearch(`${unit.name} ${unit.property} ${unit.id} ${unit.portfolio} ${unit.code ?? ""}`).includes(query) && (portfolioFilter === "Todas as carteiras" || unit.portfolio === portfolioFilter) && (availabilityFilter === "Todas" || (availabilityFilter === "Ocupadas" ? unit.occupied : !unit.occupied))));
   const occupiedUnits = rows.filter((unit) => unit.occupied).length;
   const availableUnits = rows.length - occupiedUnits;
   const occupancy = rows.length ? Math.round((occupiedUnits / rows.length) * 100) : 0;
@@ -2748,10 +2875,10 @@ function UnitsPage({ units, properties, search, setSearch, portfolioFilter, setP
 
   return <div className="units-page"><PageHeading eyebrow="Estrutura locável" title="Unidades" description="Consulte os espaços disponíveis, suas áreas e os vínculos com cada imóvel." action="Nova unidade" onAction={onNew} />
     <section className="unit-overview" aria-label="Resumo das unidades exibidas">
-      <div className="unit-overview-intro"><span>{hasFilters ? "Resultado dos filtros" : "Mapa de disponibilidade"}</span><strong>{rows.length} {rows.length === 1 ? "unidade" : "unidades"}</strong><small>Em {visibleProperties} {visibleProperties === 1 ? "imóvel" : "imóveis"}</small></div>
-      <div><span>Área privativa</span><strong className="unit-overview-area"><b>{decimal.format(totalArea)}</b> <em>m²</em></strong><small>soma das unidades</small></div>
-      <div className="unit-overview-available"><span>Disponíveis</span><strong>{availableUnits}</strong><small>unidades livres</small></div>
-      <div className="unit-overview-occupancy"><span>Ocupação</span><strong>{rows.length ? `${occupancy}%` : "—"}</strong><small>{rows.length ? `${occupiedUnits} ${occupiedUnits === 1 ? "ocupada" : "ocupadas"}` : "sem unidades"}</small><i aria-hidden="true"><b style={{ width: `${occupancy}%` }} /></i></div>
+      <div className="unit-overview-intro"><span>{hasFilters ? "Resultado dos filtros" : "Mapa de disponibilidade"}</span><strong><em>{rows.length}</em> {rows.length === 1 ? "unidade" : "unidades"}</strong><small>Em {visibleProperties} {visibleProperties === 1 ? "imóvel" : "imóveis"}</small><div className="structure-overview-spark" aria-hidden="true"><i /><i /><i /></div></div>
+      <div><i className="structure-overview-icon" aria-hidden="true"><LayoutDashboard /></i><span>Área privativa</span><strong className="unit-overview-area"><b>{decimal.format(totalArea)}</b> <em>m²</em></strong><small>soma das unidades</small></div>
+      <div className="unit-overview-available"><i className="structure-overview-icon" aria-hidden="true"><DoorOpen /></i><span>Disponíveis</span><strong>{availableUnits}</strong><small>unidades livres</small></div>
+      <div className="unit-overview-occupancy"><i className="structure-overview-icon" aria-hidden="true"><Landmark /></i><span>Ocupação</span><strong>{rows.length ? `${occupancy}%` : "—"}</strong><small>{rows.length ? `${occupiedUnits} ${occupiedUnits === 1 ? "ocupada" : "ocupadas"}` : "sem unidades"}</small><i className="structure-overview-progress" aria-hidden="true"><b style={{ width: `${occupancy}%` }} /></i></div>
     </section>
     <TableSection toolbar={<><SearchBar value={search} onChange={setSearch} placeholder="Buscar unidade, imóvel ou ID" /><PortfolioFilter value={portfolioFilter} onChange={setPortfolioFilter} /><label className="unit-availability-filter"><span className="sr-only">Filtrar por situação</span><select value={availabilityFilter} onChange={(event) => setAvailabilityFilter(event.target.value)}><option value="Todas">Todas as situações</option><option>Disponíveis</option><option>Ocupadas</option></select></label><div className="unit-toolbar-end">{hasFilters && <button type="button" className="unit-clear-filters" onClick={clearFilters}><X aria-hidden="true" />Limpar filtros</button>}<div className="unit-view-switch" role="group" aria-label="Forma de visualização"><button type="button" aria-pressed={view === "cards"} aria-controls="unit-results" onClick={() => setView("cards")}><LayoutDashboard aria-hidden="true" />Cards</button><button type="button" aria-pressed={view === "table"} aria-controls="unit-results" onClick={() => setView("table")}><ClipboardList aria-hidden="true" />Tabela</button></div></div></>} footer={<><span>{rows.length} de {units.length} unidades</span><span>Imagens ilustrativas dos imóveis</span></>}>
       <div id="unit-results">
@@ -2769,6 +2896,7 @@ function UnitsPage({ units, properties, search, setSearch, portfolioFilter, setP
             <span className="unit-card-body">
               <span className="unit-card-property">{unit.property}</span>
               <strong>{unit.name}</strong>
+              <MissingDataBadge entidade="unidades" id={unit.databaseId} />
               <span className="unit-card-metrics">
                 <span><small>Área privativa</small><b>{decimal.format(unit.area)} m²</b></span>
                 <span><small>Carteira</small><b>{unit.portfolio}</b></span>
@@ -2781,7 +2909,7 @@ function UnitsPage({ units, properties, search, setSearch, portfolioFilter, setP
         <caption className="sr-only">Unidades cadastradas: imóvel, carteira, área privativa e situação</caption>
         <thead><tr><th scope="col">Unidade</th><th scope="col">Imóvel</th><th scope="col">Carteira</th><th scope="col">Área privativa</th><th scope="col">Situação</th><th scope="col">Ações</th></tr></thead>
         <tbody>{rows.map((unit) => <tr key={unit.id}>
-          <td className="units-table-name"><strong>{unit.name}</strong><small>{unit.id}</small></td>
+          <td className="units-table-name"><strong>{unit.name}</strong><small>{unit.id}</small><MissingDataBadge entidade="unidades" id={unit.databaseId} /></td>
           <td>{unit.property}</td>
           <td>{unit.portfolio}</td>
           <td className="units-table-area">{decimal.format(unit.area)} m²</td>
@@ -2809,22 +2937,22 @@ function TenantsPage({ tenants, agencies, contracts, charges, search, setSearch,
   const unlinkedTenants = tenants.filter((tenant) => !activeTenantNames.has(tenant.name));
   const tenantsWithoutAgency = tenants.filter((tenant) => !tenant.responsibleAgencyId);
   const monthlyRevenue = contracts.reduce((total, contract) => total + contract.rent, 0);
-  const rows = tenants.filter((tenant) => {
+  const rows = useIncompleteFirst("locatarios", tenants.filter((tenant) => {
     const agency = agencies.find((record) => record.id === tenant.responsibleAgencyId);
     const matchesSearch = normalizeSearch(`${tenant.name} ${tenant.tradeName ?? ""} ${tenant.document} ${tenant.id} ${agency?.name ?? ""} ${agency?.tradeName ?? ""}`).includes(query) || Boolean(documentQuery && documentDigits(tenant.document).includes(documentQuery));
     const hasContract = activeTenantNames.has(tenant.name);
     const matchesRelationship = relationshipFilter === "Todos" || (relationshipFilter === "Com contrato" ? hasContract : !hasContract);
     const matchesAgency = agencyFilter === "Todas as imobiliárias" || (agencyFilter === "Sem imobiliária" ? !tenant.responsibleAgencyId : tenant.responsibleAgencyId === agencyFilter);
     return matchesSearch && matchesRelationship && matchesAgency;
-  });
+  }));
   const toggleRelationship = (filter: "Com contrato" | "Sem contrato") => setRelationshipFilter(relationshipFilter === filter ? "Todos" : filter);
 
   return <div className="tenants-page"><PageHeading eyebrow="Relacionamentos de locação" title="Locatários" description="Acompanhe vínculos, ocupação e situação financeira de cada relacionamento." action="Novo locatário" onAction={onNew} />
     <section className="tenant-overview" aria-label="Resumo dos locatários">
-      <div className="tenant-overview-intro"><span>Base completa</span><strong>{tenants.length} {tenants.length === 1 ? "locatário" : "locatários"}</strong><small>total cadastrado</small></div>
-      <div className="tenant-overview-revenue"><span>Aluguel contratado / mês</span><strong>{brl.format(monthlyRevenue)}</strong><small>todos os contratos ativos</small></div>
-      <button type="button" className="tenant-overview-active" aria-pressed={relationshipFilter === "Com contrato"} onClick={() => toggleRelationship("Com contrato")}><span>Com contrato</span><strong>{activeTenants.length}</strong><small>{relationshipFilter === "Com contrato" ? "Filtro aplicado" : "Filtrar locatários"}</small><i aria-hidden="true"><CircleCheck /></i></button>
-      <button type="button" className="tenant-overview-unlinked" aria-pressed={relationshipFilter === "Sem contrato"} onClick={() => toggleRelationship("Sem contrato")}><span>Sem contrato</span><strong>{unlinkedTenants.length}</strong><small>{relationshipFilter === "Sem contrato" ? "Filtro aplicado" : "Filtrar locatários"}</small><i aria-hidden="true"><Plus /></i></button>
+      <div className="tenant-overview-intro"><span>Base completa</span><strong><em>{tenants.length}</em> {tenants.length === 1 ? "locatário" : "locatários"}</strong><small>total cadastrado</small><div className="structure-overview-spark" aria-hidden="true"><i /><i /><i /></div></div>
+      <div className="tenant-overview-revenue"><i className="structure-overview-icon" aria-hidden="true"><BadgeDollarSign /></i><span>Aluguel contratado / mês</span><strong>{brl.format(monthlyRevenue)}</strong><small>todos os contratos ativos</small></div>
+      <button type="button" className="tenant-overview-active" aria-pressed={relationshipFilter === "Com contrato"} onClick={() => toggleRelationship("Com contrato")}><span className="structure-overview-icon" aria-hidden="true"><CircleCheck /></span><span>Com contrato</span><strong>{activeTenants.length}</strong><small>{relationshipFilter === "Com contrato" ? "Filtro aplicado" : "Filtrar locatários"}</small></button>
+      <button type="button" className="tenant-overview-unlinked" aria-pressed={relationshipFilter === "Sem contrato"} onClick={() => toggleRelationship("Sem contrato")}><span className="structure-overview-icon" aria-hidden="true"><Plus /></span><span>Sem contrato</span><strong>{unlinkedTenants.length}</strong><small>{relationshipFilter === "Sem contrato" ? "Filtro aplicado" : "Filtrar locatários"}</small></button>
     </section>
     <section className={`tenant-agency-hub ${tenantsWithoutAgency.length > 0 ? "tenant-agency-hub-alert" : ""}`} aria-labelledby="tenant-agency-title">
       <header><span className="tenant-agency-hub-icon" aria-hidden="true"><Building2 /></span><div><h2 id="tenant-agency-title">Imobiliárias responsáveis</h2><span>{agencies.length} {agencies.length === 1 ? "cadastrada" : "cadastradas"}{tenantsWithoutAgency.length > 0 ? ` · ${tenantsWithoutAgency.length} ${tenantsWithoutAgency.length === 1 ? "locatário sem responsável" : "locatários sem responsável"}` : " · todos os locatários vinculados"}</span></div><div className="tenant-agency-actions"><button type="button" className="secondary-button" aria-expanded={agencyExpanded} aria-controls="tenant-agency-list tenant-agency-summary" onClick={() => setAgencyExpanded(!agencyExpanded)}>{agencyExpanded ? "Recolher rede" : "Ver imobiliárias"}</button><button type="button" className="secondary-button button-with-icon" onClick={onNewAgency}><Plus aria-hidden="true" />Nova imobiliária</button></div></header>
@@ -2850,7 +2978,7 @@ function TenantsPage({ tenants, agencies, contracts, charges, search, setSearch,
 
         return <article className={`tenant-card tenant-card-${relationshipClass}`} key={tenant.id}>
           <button type="button" className="tenant-card-open" onClick={() => onOpen(tenant)} aria-label={`Abrir detalhes de ${tenant.name}`}>
-            <span className="tenant-card-head"><span className="tenant-card-avatar" aria-hidden="true">{tenantInitials(tenant.name)}</span><span className="tenant-card-identity"><span><b>{tenant.type === "PJ" ? "Pessoa jurídica" : "Pessoa física"}</b><small>{tenant.id}</small></span><strong>{tenant.name}</strong><small>{tenant.document}</small></span><span className={`tenant-relationship-badge tenant-relationship-${relationshipClass}`}><i aria-hidden="true" />{relationshipStatus}</span></span>
+            <span className="tenant-card-head"><span className="tenant-card-avatar" aria-hidden="true">{tenantInitials(tenant.name)}</span><span className="tenant-card-identity"><span><b>{tenant.type === "PJ" ? "Pessoa jurídica" : "Pessoa física"}</b><small>{tenant.id}</small></span><strong>{tenant.name}</strong><small>{tenant.document}</small><MissingDataBadge entidade="locatarios" id={tenant.databaseId} /></span><span className={`tenant-relationship-badge tenant-relationship-${relationshipClass}`}><i aria-hidden="true" />{relationshipStatus}</span></span>
             <span className={`tenant-card-agency ${responsibleAgency ? "" : "tenant-card-agency-missing"}`}><span aria-hidden="true"><Building2 /></span><span><small>Imobiliária responsável</small><strong>{responsibleAgency ? responsibleAgency.tradeName || responsibleAgency.name : "Não definida"}</strong></span>{responsibleAgency && <b>{responsibleAgency.creci}</b>}</span>
             {mainContract ? <>
               <span className="tenant-card-contract"><span><small>{tenantContracts.length > 1 ? `1 de ${tenantContracts.length} contratos` : "Contrato vigente"}</small><strong>{mainContract.id}</strong></span><span><small>Empreendimento</small><strong>{mainContract.property}</strong></span><span><small>{mainContract.units.length === 1 ? "Unidade" : "Unidades"}</small><strong>{mainContract.units.join(" · ")}</strong></span></span>
@@ -2872,7 +3000,7 @@ function TenantsPage({ tenants, agencies, contracts, charges, search, setSearch,
           const relationshipStatus = attentionCharges.length ? "Pendências" : !mainContract ? "Sem contrato" : "Ativo";
           const relationshipClass = attentionCharges.length ? "attention" : !mainContract ? "unlinked" : "active";
           return <tr key={tenant.id}>
-            <td className="tenants-table-name"><strong>{tenant.name}</strong><small>{tenant.id} · {tenant.document}</small></td>
+            <td className="tenants-table-name"><strong>{tenant.name}</strong><small>{tenant.id} · {tenant.document}</small><MissingDataBadge entidade="locatarios" id={tenant.databaseId} /></td>
             <td>{tenant.type === "PJ" ? "Pessoa jurídica" : "Pessoa física"}</td>
             <td>{responsibleAgency ? responsibleAgency.tradeName || responsibleAgency.name : "—"}</td>
             <td>{mainContract ? `${mainContract.id} · ${mainContract.property}` : "Sem contrato"}</td>
@@ -2945,7 +3073,7 @@ function ContractsPage({ contracts: contractOptions, charges, search, setSearch,
   const query = normalizeSearch(search);
   const hasFilters = Boolean(query || portfolioFilter !== "Todas as carteiras");
   const clearFilters = () => { setSearch(""); setPortfolioFilter("Todas as carteiras"); };
-  const rows = contractOptions.filter((contract) => normalizeSearch(`${contract.id} ${contract.property} ${contract.tenant} ${contract.portfolio} ${contract.units.join(" ")}`).includes(query) && (portfolioFilter === "Todas as carteiras" || contract.portfolio === portfolioFilter));
+  const rows = useIncompleteFirst("contratos", contractOptions.filter((contract) => normalizeSearch(`${contract.id} ${contract.property} ${contract.tenant} ${contract.portfolio} ${contract.units.join(" ")}`).includes(query) && (portfolioFilter === "Todas as carteiras" || contract.portfolio === portfolioFilter)));
   const monthlyRevenue = rows.reduce((total, contract) => total + contract.rent, 0);
   const linkedUnits = rows.reduce((total, contract) => total + contract.units.length, 0);
   const visibleContractIds = new Set(rows.map((contract) => contract.id));
@@ -2954,10 +3082,10 @@ function ContractsPage({ contracts: contractOptions, charges, search, setSearch,
 
   return <div className="contracts-page"><PageHeading eyebrow="Locações" title="Contratos" description="Consulte vigências, unidades locadas e condições de cada contrato." action="Novo contrato" onAction={onNew} />
     <section className="contract-overview" aria-label="Resumo dos contratos exibidos">
-      <div className="contract-overview-intro"><span>{hasFilters ? "Resultado dos filtros" : "Carteira contratual"}</span><strong>{rows.length} {rows.length === 1 ? "contrato" : "contratos"}</strong><small>{hasFilters ? "nesta seleção" : "nesta base"}</small></div>
-      <div className="contract-overview-rent"><span>Aluguel contratado / mês</span><strong>{brl.format(monthlyRevenue)}</strong><small>sem encargos adicionais</small></div>
-      <div><span>Unidades</span><strong>{linkedUnits}</strong><small>vinculadas aos contratos</small></div>
-      <div className="contract-overview-billing"><span>Cobranças</span><strong>{generatedCharges}</strong><small>lançamentos cadastrados</small></div>
+      <div className="contract-overview-intro"><span>{hasFilters ? "Resultado dos filtros" : "Carteira contratual"}</span><strong><em>{rows.length}</em> {rows.length === 1 ? "contrato" : "contratos"}</strong><small>{hasFilters ? "nesta seleção" : "nesta base"}</small><span className="structure-overview-spark" aria-hidden="true"><i /><i /><i /></span></div>
+      <div className="contract-overview-rent"><span>Aluguel contratado / mês</span><strong>{brl.format(monthlyRevenue)}</strong><small>sem encargos adicionais</small><span className="structure-overview-icon" aria-hidden="true"><BadgeDollarSign /></span></div>
+      <div><span>Unidades</span><strong>{linkedUnits}</strong><small>vinculadas aos contratos</small><span className="structure-overview-icon" aria-hidden="true"><DoorOpen /></span></div>
+      <div className="contract-overview-billing"><span>Cobranças</span><strong>{generatedCharges}</strong><small>lançamentos cadastrados</small><span className="structure-overview-icon" aria-hidden="true"><WalletCards /></span></div>
     </section>
     <TableSection toolbar={<><SearchBar value={search} onChange={setSearch} placeholder="Buscar contrato, imóvel ou locatário" /><PortfolioFilter value={portfolioFilter} onChange={setPortfolioFilter} /><div className="contract-toolbar-end">{hasFilters && <button type="button" className="contract-clear-filters" onClick={clearFilters}><X aria-hidden="true" />Limpar filtros</button>}<div className="contract-view-switch" role="group" aria-label="Forma de visualização"><button type="button" aria-pressed={view === "cards"} aria-controls="contract-results" onClick={() => setView("cards")}><LayoutDashboard aria-hidden="true" />Cards</button><button type="button" aria-pressed={view === "table"} aria-controls="contract-results" onClick={() => setView("table")}><ClipboardList aria-hidden="true" />Tabela</button></div></div></>} footer={<><span>{rows.length} de {contractOptions.length} contratos</span><span>{hasFilters ? "Resultados filtrados" : "Base completa"}</span></>}>
       <div id="contract-results">
@@ -2968,7 +3096,7 @@ function ContractsPage({ contracts: contractOptions, charges, search, setSearch,
         return <button type="button" className="contract-card" key={contract.id} onClick={() => onOpen(contract)} aria-label={`Abrir ${contract.id}, contrato de ${contract.tenant}`}>
           <span className="contract-card-accent" aria-hidden="true" />
           <span className="contract-card-head"><span><b>{contract.id}</b><small>{contract.portfolio}</small></span><span className={`contract-active-badge contract-badge-${term.tone}`}>{contractTermBadgeLabel(term)}</span></span>
-          <span className="contract-card-tenant"><small>Locatário</small><strong>{contract.tenant}</strong><span>{contract.property}</span></span>
+          <span className="contract-card-tenant"><small>Locatário</small><strong>{contract.tenant}</strong><span>{contract.property}</span><MissingDataBadge entidade="contratos" id={contract.databaseId} /></span>
           <span className="contract-card-units"><small>{contract.units.length} {contract.units.length === 1 ? "unidade vinculada" : "unidades vinculadas"}</small><span>{contract.units.map((unit) => <b key={unit}>{unit}</b>)}</span></span>
           <span className="contract-card-value"><span><small>Aluguel base / mês</small><strong>{brl.format(contract.rent)}</strong></span><span><small>Vencimento</small><strong>Dia {contract.due}</strong></span></span>
           <span className="contract-card-period"><span className="contract-card-period-start"><small>Desde</small><b>{term.startLabel || "Não informado"}</b></span><span className={`contract-card-period-end contract-term-${term.tone}`}><small>Vigência até</small><b>{term.endLabel}</b></span></span>
@@ -2998,7 +3126,7 @@ function ContractsPage({ contracts: contractOptions, charges, search, setSearch,
 
 function InfoNote({ text }: { text: string }) { return <aside className="info-note"><span>i</span><p>{text}</p></aside>; }
 
-function RegistryDetailDrawer({ detail, properties, units, contracts, charges, documents, categorizedDocuments, onCategorizedDocumentsChange, onClose, onEdit }: { detail: RegistryDetail; properties: Property[]; units: Unit[]; contracts: Contract[]; charges: Charge[]; documents: LocalDocument[]; categorizedDocuments?: CategorizedDocuments; onCategorizedDocumentsChange: (documents: CategorizedDocuments) => void; onClose: () => void; onEdit: () => void }) {
+function RegistryDetailDrawer({ detail, properties, units, contracts, charges, documents, categorizedDocuments, documentState, onClose, onEdit }: { detail: RegistryDetail; properties: Property[]; units: Unit[]; contracts: Contract[]; charges: Charge[]; documents: LocalDocument[]; categorizedDocuments?: CategorizedDocuments; documentState: "idle" | "loading" | "ready" | "error"; onClose: () => void; onEdit?: () => void }) {
   let eyebrow = "Detalhes do cadastro";
   const title = detail.record.name;
   let fields: Array<{ label: string; value: ReactNode }>;
@@ -3063,6 +3191,7 @@ function RegistryDetailDrawer({ detail, properties, units, contracts, charges, d
     <div className="tenant-detail-hero-copy"><span className="tenant-detail-avatar" aria-hidden="true">{tenantInitials(detail.record.name)}</span><div><span>{detail.record.id} · {detail.record.type === "PJ" ? "Pessoa jurídica" : "Pessoa física"}</span><h2 title={detail.record.name}>{detail.record.name}</h2><p>{tenantContracts.length ? `${tenantContracts.length} ${tenantContracts.length === 1 ? "contrato ativo" : "contratos ativos"} · ${tenantLinkedUnits} ${tenantLinkedUnits === 1 ? "unidade vinculada" : "unidades vinculadas"}` : "Cadastro disponível para novo vínculo"}</p></div></div>
     <i className="tenant-detail-status" aria-hidden="true">{tenantContracts.length ? tenantAttentionCharges.length ? "!" : "✓" : "+"}</i>
   </header>}<div className="drawer-body">
+    <MissingDataNotice entidade={detail.kind === "property" ? "imoveis" : detail.kind === "unit" ? "unidades" : "locatarios"} id={detail.record.databaseId} editHint="Use “Editar” para completar os dados; o aviso some sozinho quando o campo é preenchido." />
     {detail.kind === "property" && <section className="property-detail-summary" aria-label={`Ocupação de ${detail.record.name}`}>
       <div><span>Carteira</span><strong title={detail.record.portfolio}>{detail.record.portfolio}</strong></div>
       <div><span>Unidades</span><strong>{propertyUnits.length}</strong></div>
@@ -3098,8 +3227,8 @@ function RegistryDetailDrawer({ detail, properties, units, contracts, charges, d
     </>}
     {detail.kind === "property" && <h3 className="property-data-heading">Dados cadastrais</h3>}
     <dl className="detail-list registry-detail-list">{fields.map((field) => <div key={field.label}><dt>{field.label}</dt><dd>{field.value}</dd></div>)}</dl>
-    {categorizedDocuments ? <CategorizedDocumentManager documents={categorizedDocuments} onChange={onCategorizedDocumentsChange} /> : <section className="registry-documents" aria-labelledby="registry-documents-title"><div className="section-title"><h3 id="registry-documents-title">Documentos e imagens</h3><span>{documents.length ? `${documents.length} ${documents.length === 1 ? "anexo" : "anexos"}` : "Sem anexos"}</span></div><DocumentCollection documents={documents} emptyDescription="Nenhuma imagem ou arquivo foi anexado a este registro nesta sessão." /></section>}
-  </div><footer className={`drawer-footer ${detail.kind === "tenant" ? "tenant-detail-footer" : ""}`}><button type="button" className="secondary-button" onClick={onClose}>Fechar</button><button type="button" className="primary-button button-with-icon" onClick={onEdit}><PencilLine aria-hidden="true" />Editar cadastro</button></footer></aside></div>;
+    {categorizedDocuments ? <section className="registry-documents" aria-labelledby="registry-documents-title"><div className="section-title"><h3 id="registry-documents-title">Documentos e imagens</h3><span>{documentState === "loading" ? "Carregando…" : documentState === "error" ? "Indisponíveis" : `${flattenCategorizedDocuments(categorizedDocuments).length} anexos`}</span></div>{documentState === "loading" ? <div className="document-empty"><span className="spinner" aria-hidden="true" /><div><strong>Carregando documentos</strong><small>Consultando os arquivos persistidos deste imóvel.</small></div></div> : documentState === "error" ? <div className="document-empty" role="alert"><span aria-hidden="true">!</span><div><strong>Documentos indisponíveis</strong><small>Feche e abra novamente o imóvel para tentar outra vez.</small></div></div> : <CategorizedDocumentCollection documents={categorizedDocuments} />}</section> : <section className="registry-documents" aria-labelledby="registry-documents-title"><div className="section-title"><h3 id="registry-documents-title">Documentos e imagens</h3><span>{documents.length ? `${documents.length} ${documents.length === 1 ? "anexo" : "anexos"}` : "Sem anexos"}</span></div><DocumentCollection documents={documents} emptyDescription="Nenhuma imagem ou arquivo persistido neste cadastro." /></section>}
+  </div><footer className={`drawer-footer ${detail.kind === "tenant" ? "tenant-detail-footer" : ""}`}><button type="button" className="secondary-button" onClick={onClose}>Fechar</button>{onEdit && <button type="button" className="primary-button button-with-icon" onClick={onEdit} disabled={detail.kind === "property" && documentState !== "ready"}><PencilLine aria-hidden="true" />Editar cadastro</button>}</footer></aside></div>;
 }
 
 function ChargeDrawer({ charge, negotiation, receipts, onClose, onReceipt, onNegotiate }: { charge: Charge; negotiation?: ChargeNegotiation; receipts: ReceiptDraft[]; onClose: () => void; onReceipt: () => void; onNegotiate: () => void }) {
@@ -3130,7 +3259,7 @@ function ChargeDrawer({ charge, negotiation, receipts, onClose, onReceipt, onNeg
   </div><footer className="drawer-footer charge-drawer-footer charge-detail-footer"><button type="button" className="secondary-button drawer-footer-close" onClick={onClose}>Fechar</button>{charge.status !== "Recebida" && <><button type="button" className="secondary-button negotiation-action-button button-with-icon" onClick={onNegotiate}><Handshake aria-hidden="true" />{negotiation ? "Renegociar condições" : "Negociar cobrança"}</button><button type="button" className="primary-button button-with-icon" onClick={onReceipt}><HandCoins aria-hidden="true" />Registrar recebimento</button></>}</footer></aside></div>;
 }
 
-function ContractDrawer({ contract, charges, onClose, onCharge }: { contract: Contract; charges: Charge[]; onClose: () => void; onCharge: () => void }) {
+function ContractDrawer({ contract, charges, onClose, onCharge, onEdit }: { contract: Contract; charges: Charge[]; onClose: () => void; onCharge: () => void; onEdit?: () => void }) {
   const [startDate, endDate] = contract.period.split(" — ");
   const contractCharges = charges.filter((charge) => charge.contract === contract.id);
 
@@ -3141,6 +3270,7 @@ function ContractDrawer({ contract, charges, onClose, onCharge }: { contract: Co
       <i className="contract-detail-seal" aria-hidden="true"><Check /></i>
     </header>
     <div className="drawer-body">
+      <MissingDataNotice entidade="contratos" id={contract.databaseId} editHint={onEdit ? "Use “Editar contrato” para corrigir as condições; o aviso some sozinho quando o dado é preenchido." : "Peça a quem tem permissão de editar contratos para corrigir estes pontos."} />
       <section className="contract-detail-summary" aria-label={`Resumo financeiro de ${contract.id}`}>
         <div className="contract-detail-rent"><span>Aluguel base</span><strong>{brl.format(contract.rent)}</strong><small>valor mensal contratado</small></div>
         <div><span>Vencimento</span><strong>Dia {contract.due}</strong><small>de cada competência</small></div>
@@ -3160,11 +3290,86 @@ function ContractDrawer({ contract, charges, onClose, onCharge }: { contract: Co
       <dl className="detail-list registry-detail-list"><div><dt>Finalidade</dt><dd>{contract.purpose || "Não informada"}</dd></div><div><dt>Índice de reajuste</dt><dd>{contract.adjustmentIndex || "Não informado"}{contract.adjustmentPeriod ? ` · ${contract.adjustmentPeriod} meses` : ""}</dd></div><div><dt>Encargos por atraso</dt><dd>{contract.lateFee == null ? "Multa não informada" : `${contract.lateFee}% de multa`} · {contract.monthlyInterest == null ? "Juros não informados" : `${contract.monthlyInterest}% a.m.`}</dd></div><div><dt>Pagamento</dt><dd>{contract.paymentMethod || "Não definido"}{contract.paymentReference ? ` · ${contract.paymentReference}` : ""}</dd></div><div><dt>Garantia</dt><dd>{contract.guaranteeType || "Não informada"}{contract.guaranteeDetails ? ` · ${contract.guaranteeDetails}` : ""}</dd></div><div><dt>Documento</dt><dd>{contract.documentName || "Não anexado"}</dd></div></dl>
       {contract.notes && <section className="contract-notes"><h3>Observações internas</h3><p>{contract.notes}</p></section>}
       <section className="contract-linked-charges" aria-labelledby="contract-linked-charges-title"><header><h3 id="contract-linked-charges-title">Cobranças vinculadas</h3><span>{contractCharges.length}</span></header>{contractCharges.length ? <><p>Valores abaixo representam o saldo a receber de cada lançamento.</p><div>{contractCharges.map((charge) => <article key={charge.id}><span><strong>{charge.id}</strong><small>Competência {charge.competence}</small></span><StatusBadge status={charge.status} /><b>{brl.format(chargeBalance(charge))}</b></article>)}</div></> : <p>Nenhuma cobrança foi cadastrada para este contrato. Use “Criar cobrança” para incluir uma competência.</p>}</section>
-      <aside className="contract-edit-policy" aria-label="Disponibilidade de alterações"><span aria-hidden="true"><Info /></span><div><strong>Cadastro disponível para consulta</strong><p>A edição e o encerramento de contratos ainda não estão disponíveis nesta versão.</p></div></aside>
+      <aside className="contract-edit-policy" aria-label="Disponibilidade de alterações"><span aria-hidden="true"><Info /></span><div><strong>{onEdit ? "Condições editáveis" : "Cadastro disponível para consulta"}</strong><p>{onEdit ? "Vigência, valores, reajuste, garantia e documento podem ser corrigidos. Imóvel, locatário, unidades e composição exigem aditivo; o encerramento ainda não está disponível." : "Seu perfil pode consultar este contrato, mas não editá-lo. O encerramento ainda não está disponível nesta versão."}</p></div></aside>
       <InfoNote text="Consultar o contrato não cria competências automaticamente. Use “Criar cobrança” quando quiser faturar um novo período." />
     </div>
-    <footer className="drawer-footer contract-detail-footer"><button type="button" className="secondary-button" onClick={onClose}>Fechar</button><button type="button" className="primary-button button-with-icon" onClick={onCharge}><BadgeDollarSign aria-hidden="true" />Criar cobrança</button></footer>
+    <footer className="drawer-footer contract-detail-footer"><button type="button" className="secondary-button" onClick={onClose}>Fechar</button>{onEdit && <button type="button" className="secondary-button button-with-icon" onClick={onEdit}><PencilLine aria-hidden="true" />Editar contrato</button>}<button type="button" className="primary-button button-with-icon" onClick={onCharge}><BadgeDollarSign aria-hidden="true" />Criar cobrança</button></footer>
   </aside></div>;
+}
+
+const MONTH_OPTIONS = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+/** Keeps a stored value selectable even when it is not one of the standard options (imported contracts). */
+const optionsWith = (options: string[], current?: string) => current && !options.includes(current) ? [...options, current] : options;
+
+/**
+ * Edits the terms of an issued contract. Property, tenant, units and composition are immutable after
+ * issuance (DB triggers; changing them needs an amendment), so only the terms are offered here.
+ * Optional selects start with an empty option so unknown imported values stay unknown.
+ */
+function ContractEditModal({ contract, onClose, onSave }: { contract: Contract; onClose: () => void; onSave: (data: FormData, files?: File[]) => Promise<void> }) {
+  const [formError, setFormError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [guaranteeType, setGuaranteeType] = useState(contract.guaranteeType ?? "");
+  const [adjustmentIndex, setAdjustmentIndex] = useState(contract.adjustmentIndex ?? "");
+  const [documentName, setDocumentName] = useState(contract.documentName ?? "");
+  const [documentFiles, setDocumentFiles] = useState<File[]>([]);
+  const closeModal = () => { if (!saving) onClose(); };
+  const { onFormChange, requestClose, discardDialog } = useDiscardGuard(closeModal, "As alterações deste contrato não serão salvas.");
+  const withoutAdjustment = adjustmentIndex === "Sem reajuste";
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const invalidField = Array.from(form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea")).find((field) => !field.checkValidity());
+    if (invalidField) { setFormError("Revise os campos obrigatórios antes de salvar."); invalidField.focus(); return; }
+    const data = new FormData(form);
+    if (String(data.get("contractEnd")) < String(data.get("contractStart"))) { setFormError("O término deve ser posterior ao início."); return; }
+    data.set("contractDocumentName", documentName);
+    setFormError("");
+    setSaving(true);
+    try { await onSave(data, documentFiles); }
+    catch (error) { setSaving(false); setFormError(error instanceof Error ? error.message : "Não foi possível salvar. Tente novamente."); }
+  };
+
+  return <div className="modal-layer" role="dialog" aria-modal="true" aria-label={`Editar contrato ${contract.id}`}><button type="button" className="drawer-backdrop" onClick={requestClose} aria-label="Fechar formulário" /><form className="receipt-modal entity-modal entity-contract-modal contract-edit-modal" noValidate onSubmit={(event) => void handleSubmit(event)} onInputCapture={() => formError && setFormError("")} onChange={onFormChange}>
+    <header className="entity-form-hero"><span className="entity-form-mark" aria-hidden="true">CT</span><div><p>{contract.id} · {contract.property}</p><h2>Editar contrato</h2><span>{contract.tenant}</span></div><b>Modo de edição</b><button type="button" className="close-button" onClick={requestClose} aria-label="Fechar formulário"><X aria-hidden="true" /></button></header>
+    <div className="entity-modal-body"><InlineFieldError message={formError} />
+      <MissingDataNotice entidade="contratos" id={contract.databaseId} editHint="Corrija os campos abaixo; o aviso some sozinho quando o dado é preenchido." />
+      <aside className="contract-edit-policy" aria-label="O que pode ser alterado"><span aria-hidden="true"><Info /></span><div><strong>Vínculos preservados</strong><p>Imóvel, locatário, unidades ({contract.units.join(", ")}) e composição não mudam depois da emissão. Cobranças já emitidas mantêm os próprios valores.</p></div></aside>
+      <div className="form-grid entity-grid">
+        <EntityFormSection index="01" title="Vigência" description="Datas do instrumento assinado. O término deve ser posterior ao início.">
+          <label>Início da vigência<input name="contractStart" type="date" defaultValue={contract.startIso} required /></label>
+          <label>Fim da vigência<input name="contractEnd" type="date" defaultValue={contract.endIso} required /></label>
+          <label>Data de assinatura (opcional)<input name="contractSignatureDate" type="date" defaultValue={contract.signatureDate ?? ""} /></label>
+          <label>Data de ocupação (opcional)<input name="contractOccupancyDate" type="date" defaultValue={contract.occupancyDate ?? ""} /></label>
+          <label className="full-field">Finalidade<select name="contractPurpose" defaultValue={contract.purpose ?? ""}><option value="">Não informada</option>{optionsWith(["Comercial", "Residencial", "Industrial", "Mista", "Outra"], contract.purpose).map((option) => <option key={option}>{option}</option>)}</select></label>
+        </EntityFormSection>
+        <EntityFormSection index="02" title="Valores e pagamento" description="Novos valores valem para as próximas cobranças.">
+          <label>Aluguel base mensal<span className="input-with-suffix"><input name="contractRent" type="number" inputMode="decimal" min="0.01" step="0.01" defaultValue={contract.rent > 0 ? contract.rent.toFixed(2) : ""} required /><span className="input-suffix" aria-hidden="true">R$</span></span></label>
+          <label>Dia de vencimento<input name="contractDueDay" type="number" min="1" max="31" defaultValue={contract.due} required /></label>
+          <label>Referência do pagamento<select name="contractPaymentReference" defaultValue={contract.paymentReference ?? ""}><option value="">Não informada</option>{optionsWith(["Mês corrente", "Mês vencido", "Mês antecipado"], contract.paymentReference).map((option) => <option key={option}>{option}</option>)}</select></label>
+          <label>Forma preferencial<select name="contractPaymentMethod" defaultValue={contract.paymentMethod ?? ""}><option value="">Não informada</option>{optionsWith(["Boleto", "Pix", "Transferência", "Débito automático", "Outra"], contract.paymentMethod).map((option) => <option key={option}>{option}</option>)}</select></label>
+          <label>Canal de envio<select name="contractDeliveryChannel" defaultValue={contract.deliveryChannel ?? ""}><option value="">Não informado</option>{optionsWith(["E-mail", "WhatsApp", "Portal", "Correspondência"], contract.deliveryChannel).map((option) => <option key={option}>{option}</option>)}</select></label>
+          <label>Primeira cobrança<select name="contractFirstChargeRule" defaultValue={contract.firstChargeRule ?? ""}><option value="">Não informada</option>{optionsWith(["Proporcional desde a ocupação", "Mês integral da vigência", "Competência seguinte", "Definida manualmente"], contract.firstChargeRule).map((option) => <option key={option}>{option}</option>)}</select></label>
+        </EntityFormSection>
+        <EntityFormSection index="03" title="Reajuste e encargos por atraso" description="Deixe a multa em branco se o contrato não a informar; use 0 quando não houver multa.">
+          <label>Índice de reajuste<select name="contractAdjustmentIndex" value={adjustmentIndex} onChange={(event) => setAdjustmentIndex(event.target.value)}><option value="">Não informado</option>{optionsWith(["IPCA", "IGP-M", "INPC", "Índice contratual", "Sem reajuste"], contract.adjustmentIndex).map((option) => <option key={option}>{option}</option>)}</select></label>
+          <label>Periodicidade (meses)<input name="contractAdjustmentPeriod" type="number" min="1" max="120" defaultValue={contract.adjustmentPeriod ?? ""} disabled={withoutAdjustment} /></label>
+          <label>Mês-base<select name="contractAdjustmentMonth" defaultValue={contract.adjustment || ""} disabled={withoutAdjustment}><option value="">Não informado</option>{MONTH_OPTIONS.map((month) => <option key={month}>{month}</option>)}</select></label>
+          <label>Multa por atraso<span className="input-with-suffix"><input name="contractLateFee" type="number" min="0" step="0.01" defaultValue={contract.lateFee ?? ""} /><span className="input-suffix" aria-hidden="true">%</span></span></label>
+          <label>Juros ao mês<span className="input-with-suffix"><input name="contractMonthlyInterest" type="number" min="0" step="0.01" defaultValue={contract.monthlyInterest ?? ""} /><span className="input-suffix" aria-hidden="true">%</span></span></label>
+        </EntityFormSection>
+        <EntityFormSection index="04" title="Garantia e documento" description="Escolha “Sem garantia” quando o contrato não tiver garantia.">
+          <label>Modalidade de garantia<select name="contractGuaranteeType" value={guaranteeType} onChange={(event) => setGuaranteeType(event.target.value)}><option value="">Não informada</option>{optionsWith(["Sem garantia", "Caução", "Fiador", "Seguro-fiança", "Título de capitalização", "Outra"], contract.guaranteeType).map((option) => <option key={option}>{option}</option>)}</select></label>
+          {guaranteeType && guaranteeType !== "Sem garantia" && <label className="full-field">Detalhes da garantia<textarea name="contractGuaranteeDetails" rows={3} defaultValue={contract.guaranteeDetails ?? ""} placeholder="Valor, garantidor, validade ou referência da apólice" /></label>}
+          <FileField className="full-field" label="Contrato assinado" optional hint="Informar o documento indica que as condições foram conferidas com o instrumento assinado." accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" value={documentName ? [documentName] : []} onChange={(names) => setDocumentName(names[0] ?? "")} onFilesChange={setDocumentFiles} />
+          <label className="full-field">Observações internas<textarea name="contractNotes" rows={3} defaultValue={contract.notes ?? ""} /></label>
+        </EntityFormSection>
+      </div>
+    </div>
+    <footer className="entity-form-footer"><div><span aria-hidden="true"><Check /></span><p><strong>Alteração auditada</strong><small>Fica registrada nos logs com o usuário responsável.</small></p></div><button type="button" className="secondary-button" onClick={requestClose} disabled={saving}>Cancelar</button><button type="submit" className="primary-button button-with-icon" disabled={saving} aria-busy={saving}><Check aria-hidden="true" />{saving ? "Salvando…" : "Salvar alterações"}</button></footer>
+  </form>
+    {discardDialog}
+  </div>;
 }
 
 function ExpenseDrawer({ expense, onClose, onStatusChange }: { expense: Expense; onClose: () => void; onStatusChange: (status: ExpenseStatus, paidIso: string) => void }) {
@@ -3187,7 +3392,7 @@ function ExpenseDrawer({ expense, onClose, onStatusChange }: { expense: Expense;
         <div><span>Situação</span><strong>{expense.status}</strong><small>{timing || (expense.status === "Pago" ? "Pagamento concluído" : "Dentro do prazo")}</small></div>
       </section>
       <section className="expense-detail-timeline" aria-labelledby="expense-timeline-title"><header><div><span>Agenda financeira</span><h3 id="expense-timeline-title">Vencimento e pagamento</h3></div>{timing && <b className={expense.status === "Vencido" ? "expense-timeline-overdue" : "expense-timeline-soon"}>{timing}</b>}</header><div><span className="expense-timeline-due"><i aria-hidden="true" /><small>Vencimento</small><strong>{expense.dueDate}</strong></span><i aria-hidden="true" /><span className={expense.status === "Pago" ? "expense-timeline-complete" : ""}><i aria-hidden="true" /><small>Pagamento</small><strong>{expense.paidDate ?? "Ainda não realizado"}</strong></span></div></section>
-      <dl className="detail-list registry-detail-list"><div><dt>Competência</dt><dd>{expense.competence || "Não informada"}</dd></div><div><dt>Alocação</dt><dd>{expense.allocationType || "Geral da operação"}{expense.allocationId ? ` · ${expense.allocationId}` : ""}</dd></div><div><dt>Documento</dt><dd>{[expense.documentType, expense.documentNumber].filter(Boolean).join(" · ") || "Não informado"}{expense.issueDate ? ` · emitido em ${formatExpenseDate(expense.issueDate)}` : ""}</dd></div><div><dt>Lançamento</dt><dd>{expense.entryType || "Única"}{expense.recurrence ? ` · ${expense.recurrence}` : ""}</dd></div><div><dt>Previsão</dt><dd>{expense.plannedDate ? formatExpenseDate(expense.plannedDate) : "Não informada"}</dd></div><div><dt>Pagamento</dt><dd>{[expense.paymentMethod, expense.financialAccount].filter(Boolean).join(" · ") || "Ainda não realizado"}</dd></div><div><dt>Anexo</dt><dd>{expense.attachmentName || "Não anexado"}</dd></div></dl>
+      <dl className="detail-list registry-detail-list"><div><dt>Competência</dt><dd>{expense.competence || "Não informada"}</dd></div><div><dt>Alocação</dt><dd>{expense.allocationType || "Geral da operação"}{expense.allocationId ? ` · ${expense.allocationId}` : ""}</dd></div><div><dt>Documento</dt><dd>{[expense.documentType, expense.documentNumber].filter(Boolean).join(" · ") || "Não informado"}{expense.issueDate ? ` · emitido em ${formatExpenseDate(expense.issueDate)}` : ""}</dd></div><div><dt>Lançamento</dt><dd>{expense.entryType || "Única"}{expense.recurrence ? ` · ${expense.recurrence}` : ""}</dd></div><div><dt>Previsão</dt><dd>{expense.plannedDate ? formatExpenseDate(expense.plannedDate) : "Não informada"}</dd></div><div><dt>Pagamento</dt><dd>{[expense.paymentMethod, expense.financialAccount].filter(Boolean).join(" · ") || (expense.paidDate ? `Registrado em ${expense.paidDate}` : "Ainda não realizado")}</dd></div><div><dt>Anexo</dt><dd>{expense.attachmentName || "Não anexado"}</dd></div></dl>
       {expense.notes && <p className="detail-note">{expense.notes}</p>}
       {expense.status === "Vencido" && <aside className="expense-alert"><span>!</span><div><strong>Pagamento em atraso</strong><p>Esta despesa está vencida e precisa de acompanhamento.</p></div></aside>}
       {expense.status === "Pendente" && timing && <aside className="expense-alert expense-alert-soon"><span>•</span><div><strong>Vencimento próximo</strong><p>Priorize a conferência desta despesa.</p></div></aside>}
@@ -3287,6 +3492,7 @@ function NegotiationModal({ charge, negotiation, onClose, onSave }: { charge: Ch
   const [contactName, setContactName] = useState(negotiation?.contactName ?? "");
   const [contactChannel, setContactChannel] = useState(negotiation?.contactChannel ?? "WhatsApp");
   const [agreementDocumentName, setAgreementDocumentName] = useState(negotiation?.agreementDocumentName ?? "");
+  const [agreementDocumentFiles, setAgreementDocumentFiles] = useState<File[]>([]);
   const [notes, setNotes] = useState(negotiation?.notes ?? "");
   const [formError, setFormError] = useState("");
   const [step, setStep] = useState(1);
@@ -3296,6 +3502,10 @@ function NegotiationModal({ charge, negotiation, onClose, onSave }: { charge: Ch
     "Registre com quem o acordo foi tratado e anexe a evidência.",
     "Confira o resumo do acordo antes de confirmar.",
   ];
+  const negotiationStepTitles = ["Condições da negociação", "Parcelamento do acordo", "Contato e formalização", "Revisão da negociação"];
+  const negotiationStepHeadings = ["Como o saldo será renegociado?", "Organize parcelas e vencimentos", "Formalize o acordo", "Confira antes de confirmar"];
+  const negotiationStepLabels = ["Condições", "Parcelas", "Acordo", "Revisão"];
+  const negotiationStepMeta = ["Desconto e encargos", "Calendário e motivo", "Contato e evidência", "Conferência final"];
   const { onFormChange, requestClose, discardDialog } = useDiscardGuard(onClose, "Os termos da negociação não serão salvos.");
   const surcharge = Number(fine || 0) + Number(interest || 0) + Number(correction || 0);
   const terms: NegotiationTerms = {
@@ -3357,13 +3567,16 @@ function NegotiationModal({ charge, negotiation, onClose, onSave }: { charge: Ch
       contactChannel,
       surchargeBreakdown: { fine: Number(fine || 0), interest: Number(interest || 0), correction: Number(correction || 0) },
       agreementDocumentName,
+      agreementDocumentFile: agreementDocumentFiles[0],
       notes: notes.trim(),
       createdAt: negotiation?.createdAt ?? DEMO_DATE_ISO,
       updatedAt: DEMO_DATE_ISO,
     });
   };
 
-  return <div className="modal-layer" role="dialog" aria-modal="true" aria-label={`Negociar cobrança ${charge.id}`}><button type="button" className="drawer-backdrop" onClick={requestClose} aria-label="Fechar negociação" /><form className="receipt-modal entity-modal entity-negotiation-modal entity-wizard-modal negotiation-modal" noValidate onSubmit={handleSubmit} onChange={onFormChange}><header className="entity-form-hero"><span className="entity-form-mark" aria-hidden="true">NG</span><div><h2>{negotiation ? `Renegociar ${charge.id}` : `Negociar ${charge.id}`}</h2><span>{stepDescriptions[step - 1]}</span></div><b>{negotiation ? "Nova versão" : "Novo acordo"}</b><button type="button" className="close-button" onClick={requestClose} aria-label="Fechar negociação"><X aria-hidden="true" /></button></header><nav className="portfolio-form-progress" aria-label="Progresso da negociação" role="progressbar" aria-valuemin={1} aria-valuemax={stepDescriptions.length} aria-valuenow={step}>{stepDescriptions.map((_, index) => <span key={index} aria-label={`Etapa ${index + 1}`} className={index + 1 <= step ? "is-complete" : ""} aria-current={index + 1 === step ? "step" : undefined} />)}</nav><div className="entity-modal-body negotiation-modal-body">
+  return <div className="modal-layer" role="dialog" aria-modal="true" aria-label={`Negociar cobrança ${charge.id}`}><button type="button" className="drawer-backdrop" onClick={requestClose} aria-label="Fechar negociação" /><form className="receipt-modal entity-modal entity-negotiation-modal entity-wizard-modal negotiation-modal entity-structure-modal entity-negotiation-structure-modal" style={{ "--structure-step-count": negotiationStepLabels.length } as CSSProperties} noValidate onSubmit={handleSubmit} onChange={onFormChange}>
+    <aside className="structure-form-rail" aria-label="Etapas da negociação"><div className="structure-form-rail-brand"><span aria-hidden="true">L·R</span><strong>Acordo guiado</strong></div><div className="structure-form-rail-title"><p>Recuperação de recebível</p><h2>{negotiation ? "Nova versão" : "Novo acordo"}</h2><span>Quatro etapas para recalcular, parcelar e formalizar a negociação.</span></div><ol>{negotiationStepLabels.map((label, index) => { const railStep = index + 1; const state = railStep < step ? "is-done" : railStep === step ? "is-active" : ""; return <li className={state} key={label} aria-current={railStep === step ? "step" : undefined}><i aria-hidden="true" /><strong>{label}</strong><small>{railStep < step ? "Concluída" : railStep === step ? `Etapa atual · ${railStep} de ${negotiationStepLabels.length}` : negotiationStepMeta[index]}</small></li>; })}</ol><p className="structure-form-rail-note">Os termos permanecem no formulário enquanto você avança ou retorna entre as etapas.</p></aside>
+    <header className="entity-form-hero"><span className="entity-form-mark" aria-hidden="true">NG</span><div><h2>{negotiationStepTitles[step - 1]}</h2><span>{stepDescriptions[step - 1]}</span></div><b>{negotiation ? "Nova versão" : charge.id}</b><button type="button" className="close-button" onClick={requestClose} aria-label="Fechar negociação"><X aria-hidden="true" /></button></header><nav className="portfolio-form-progress" aria-label="Progresso da negociação" role="progressbar" aria-valuemin={1} aria-valuemax={stepDescriptions.length} aria-valuenow={step}>{stepDescriptions.map((_, index) => <span key={index} aria-label={`Etapa ${index + 1}`} className={index + 1 <= step ? "is-complete" : ""} aria-current={index + 1 === step ? "step" : undefined} />)}</nav><div className="entity-modal-body negotiation-modal-body"><header className="structure-form-step-intro"><p>{String(step).padStart(2, "0")} · {negotiationStepLabels[step - 1]}</p><h3>{negotiationStepHeadings[step - 1]}</h3><span>{stepDescriptions[step - 1]}</span></header><div className="negotiation-structure-content">
     <div className="negotiation-context"><div><span>Locatário</span><strong>{charge.tenant}</strong></div><div><span>Competência</span><strong>{charge.competence}</strong></div><div><span>Saldo atual</span><strong>{brl.format(originalBalance)}</strong></div></div>
     <InlineFieldError message={formError || termsError} />
     <section className="negotiation-section negotiation-step negotiation-step-1" hidden={step !== 1} aria-labelledby="negotiation-values-title"><div className="negotiation-section-heading"><span aria-hidden="true">01</span><div><h3 id="negotiation-values-title">Condições financeiras</h3><p>Separe desconto, encargos e uma entrada prevista para manter a memória de cálculo.</p></div></div><div className="negotiation-fields-grid">
@@ -3381,9 +3594,9 @@ function NegotiationModal({ charge, negotiation, onClose, onSave }: { charge: Ch
       <label>Motivo da negociação<select value={reason} onChange={(event) => { setReason(event.target.value); clearError(); }} required><option value="" disabled>Selecione o motivo</option><option>Atraso temporário</option><option>Readequação de fluxo</option><option>Contestação parcial</option><option>Acordo comercial</option><option>Outro</option></select></label>
       {reason === "Outro" && <label className="full-field">Descrição do motivo<input value={otherReason} onChange={(event) => { setOtherReason(event.target.value); clearError(); }} required /></label>}
     </div></section>
-    <section className="negotiation-section negotiation-step negotiation-step-3" hidden={step !== 3} aria-labelledby="negotiation-record-title"><div className="negotiation-section-heading"><span aria-hidden="true">03</span><div><h3 id="negotiation-record-title">Contato e formalização</h3><p>Registre com quem o acordo foi tratado e a evidência correspondente.</p></div></div><div className="negotiation-fields-grid"><label>Contato responsável<input value={contactName} onChange={(event) => setContactName(event.target.value)} placeholder="Nome da pessoa que aprovou" /></label><label>Canal do acordo<select value={contactChannel} onChange={(event) => setContactChannel(event.target.value)}><option>WhatsApp</option><option>E-mail</option><option>Telefone</option><option>Presencial</option><option>Portal</option></select></label><FileField className="full-field" label="Documento do acordo" optional hint="Termo, e-mail ou evidência do aceite." accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" value={agreementDocumentName ? [agreementDocumentName] : []} onChange={(names) => setAgreementDocumentName(names[0] ?? "")} /><label className="standalone-label negotiation-notes full-field">Observações<textarea rows={3} maxLength={500} placeholder="Registre condições adicionais ou o histórico do contato." value={notes} onChange={(event) => { setNotes(event.target.value); clearError(); }} /><small>{notes.length}/500 caracteres</small></label></div></section>
+    <section className="negotiation-section negotiation-step negotiation-step-3" hidden={step !== 3} aria-labelledby="negotiation-record-title"><div className="negotiation-section-heading"><span aria-hidden="true">03</span><div><h3 id="negotiation-record-title">Contato e formalização</h3><p>Registre com quem o acordo foi tratado e a evidência correspondente.</p></div></div><div className="negotiation-fields-grid"><label>Contato responsável<input value={contactName} onChange={(event) => setContactName(event.target.value)} placeholder="Nome da pessoa que aprovou" /></label><label>Canal do acordo<select value={contactChannel} onChange={(event) => setContactChannel(event.target.value)}><option>WhatsApp</option><option>E-mail</option><option>Telefone</option><option>Presencial</option><option>Portal</option></select></label><FileField className="full-field" label="Documento do acordo" optional hint="Termo, e-mail ou evidência do aceite." accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" value={agreementDocumentName ? [agreementDocumentName] : []} onChange={(names) => setAgreementDocumentName(names[0] ?? "")} onFilesChange={setAgreementDocumentFiles} /><label className="standalone-label negotiation-notes full-field">Observações<textarea rows={3} maxLength={500} placeholder="Registre condições adicionais ou o histórico do contato." value={notes} onChange={(event) => { setNotes(event.target.value); clearError(); }} /><small>{notes.length}/500 caracteres</small></label></div></section>
     {step === 4 && <section className="negotiation-preview" aria-labelledby="negotiation-preview-title"><div className="section-title"><h3 id="negotiation-preview-title">Resumo do acordo</h3><span>{schedule.length ? `${schedule.length} ${schedule.length === 1 ? "parcela" : "parcelas"}` : "Revise as condições"}</span></div><div className="negotiation-preview-values"><span>Saldo original<strong>{brl.format(originalBalance)}</strong></span><span>Desconto<strong className="negotiation-discount">− {brl.format(terms.discount)}</strong></span><span>Acréscimos<strong>+ {brl.format(terms.surcharge)}</strong></span><span>Total acordado<strong>{brl.format(totals.negotiatedTotal)}</strong></span><span>Entrada prevista<strong>{brl.format(terms.downPayment)}</strong></span><span>Saldo parcelado<strong>{brl.format(totals.financedAmount)}</strong></span></div>{schedule.length > 0 && <div className="negotiation-schedule"><div className="negotiation-schedule-heading"><span>Calendário previsto</span><strong>{terms.installmentCount}× a partir de {brl.format(firstInstallment)}</strong></div><ol>{schedule.map((installment) => <li key={installment.number}><span>{String(installment.number).padStart(2, "0")}</span><strong>{formatExpenseDate(installment.dueDate)}</strong><b>{brl.format(installment.amount)}</b></li>)}</ol></div>}<div className="negotiation-preview-meta"><span>Motivo: {reason || "não informado"}{reason === "Outro" && otherReason.trim() ? ` — ${otherReason.trim()}` : ""}</span><span>Pagamento: {paymentMethod}{contactName.trim() ? ` · ${contactName.trim()}` : ""}</span></div></section>}
-  </div><footer className="entity-form-footer portfolio-wizard-footer"><button type="button" className="secondary-button button-with-icon" onClick={step === 1 ? requestClose : () => setStep((current) => Math.max(1, current - 1))}>{step === 1 ? "Cancelar" : <><ArrowRight aria-hidden="true" style={{ transform: "rotate(180deg)" }} />Voltar</>}</button><button className="primary-button button-with-icon" disabled={step === 4 && Boolean(termsError)} title={step === 4 && termsError ? termsError : undefined}>{step === 4 ? <><CircleCheck aria-hidden="true" />{negotiation ? "Salvar nova versão" : "Confirmar negociação"}</> : <>Continuar<ArrowRight aria-hidden="true" /></>}</button></footer></form>
+  </div></div><footer className="entity-form-footer portfolio-wizard-footer"><div className="structure-form-validation-note"><i aria-hidden="true" /><span>Valores recalculados sem alterar as regras de validação.</span></div><button type="button" className="secondary-button button-with-icon" onClick={step === 1 ? requestClose : () => setStep((current) => Math.max(1, current - 1))}>{step === 1 ? "Cancelar" : <><ArrowRight aria-hidden="true" style={{ transform: "rotate(180deg)" }} />Voltar</>}</button><button className="primary-button button-with-icon" disabled={step === 4 && Boolean(termsError)} title={step === 4 && termsError ? termsError : undefined}>{step === 4 ? <><CircleCheck aria-hidden="true" />{negotiation ? "Salvar nova versão" : "Confirmar negociação"}</> : <>Continuar<ArrowRight aria-hidden="true" /></>}</button></footer></form>
     {discardDialog}
   </div>;
 }
@@ -3402,6 +3615,7 @@ function ReceiptModal({ charge, onClose, onSave }: { charge: Charge; onClose: ()
   const [interest, setInterest] = useState("");
   const [thirdPartyPayer, setThirdPartyPayer] = useState("");
   const [proofName, setProofName] = useState("");
+  const [proofFiles, setProofFiles] = useState<File[]>([]);
   const [note, setNote] = useState("");
   const [step, setStep] = useState<1 | 2>(1);
   const stepDescriptions = [
@@ -3470,6 +3684,7 @@ function ReceiptModal({ charge, onClose, onSave }: { charge: Charge; onClose: ()
       reference,
       thirdPartyPayer,
       proofName,
+      proofFile: proofFiles[0],
       note,
       allocations: allocations.map((amount, index) => ({ itemIndex: pendingItems[index].itemIndex, amount })).filter((allocation) => allocation.amount > 0),
     });
@@ -3479,7 +3694,7 @@ function ReceiptModal({ charge, onClose, onSave }: { charge: Charge; onClose: ()
     {step === 1 && <>
     <section className="receipt-form-section"><div className="section-title"><h3>Dados do recebimento</h3><span>Informações para conciliação e auditoria</span></div><div className="form-grid"><label>Data do recebimento<input type="date" value={receiptDate} onChange={(event) => setReceiptDate(event.target.value)} required /></label><label>Data do crédito<input type="date" value={creditDate} onChange={(event) => setCreditDate(event.target.value)} required /></label><label>Valor recebido<input type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="0,00" value={receivedAmount} onChange={(event) => changeReceivedAmount(event.target.value)} required autoFocus /></label><label>Forma de pagamento<select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)} required>{PAYMENT_METHOD_OPTIONS.map((method) => <option key={method}>{method}</option>)}</select></label><label>Conta financeira<select value={financialAccount} onChange={(event) => setFinancialAccount(event.target.value)} required>{FINANCIAL_ACCOUNT_OPTIONS.map((account) => <option key={account}>{account}</option>)}</select></label><label>Identificador / referência<input value={reference} placeholder="NSU, E2E do Pix ou código bancário" onChange={(event) => setReference(event.target.value)} /></label></div></section>
     <section className="receipt-form-section"><div className="section-title"><h3>Ajustes</h3><span>O valor liquidado será distribuído nos itens</span></div><div className="form-grid"><label>Desconto concedido<input type="number" min="0" step="0.01" value={discount} placeholder="0,00" onChange={(event) => changeAdjustment("discount", event.target.value)} /></label><label>Juros / acréscimo<input type="number" min="0" step="0.01" value={interest} placeholder="0,00" onChange={(event) => changeAdjustment("interest", event.target.value)} /></label></div><div className="receipt-adjustment-total"><span>Valor liquidado na cobrança</span><strong>{brl.format(Number.isFinite(principalToSettle) ? Math.max(0, principalToSettle) : 0)}</strong></div></section>
-    <section className="receipt-form-section"><div className="section-title"><h3>Comprovação e observações</h3><span>Campos complementares</span></div><div className="form-grid"><label>Pagador diferente do locatário<input value={thirdPartyPayer} placeholder="Nome ou documento, se aplicável" onChange={(event) => setThirdPartyPayer(event.target.value)} /></label><FileField label="Comprovante" optional accept=".pdf,.jpg,.jpeg,.png" value={proofName ? [proofName] : []} onChange={(names) => setProofName(names[0] ?? "")} /><label className="full-field">Observação<textarea placeholder="Ex.: pagamento parcial, complemento..." rows={3} value={note} onChange={(event) => setNote(event.target.value)} /></label></div></section>
+    <section className="receipt-form-section"><div className="section-title"><h3>Comprovação e observações</h3><span>Campos complementares</span></div><div className="form-grid"><label>Pagador diferente do locatário<input value={thirdPartyPayer} placeholder="Nome ou documento, se aplicável" onChange={(event) => setThirdPartyPayer(event.target.value)} /></label><FileField label="Comprovante" optional accept=".pdf,.jpg,.jpeg,.png" value={proofName ? [proofName] : []} onChange={(names) => setProofName(names[0] ?? "")} onFilesChange={setProofFiles} /><label className="full-field">Observação<textarea placeholder="Ex.: pagamento parcial, complemento..." rows={3} value={note} onChange={(event) => setNote(event.target.value)} /></label></div></section>
     </>}
     {step === 2 && <>
     <section className="allocation-block"><div className="section-title"><h3>Revisão da distribuição</h3><span>Ajuste quanto cada item recebe · {brl.format(principalToSettle)} a liquidar</span></div>{pendingItems.map(({ item }, index) => <label className="allocation-row" key={`${item.name}-${index}`}><span><strong>{item.name}</strong><small>Saldo {brl.format(item.amount - item.received)}</small></span><input aria-label={`Valor para ${item.name}`} type="number" min="0" step="0.01" max={item.amount - item.received} placeholder="0,00" value={allocations[index] || ""} onChange={(event) => setAllocations((values) => values.map((value, position) => position === index ? Number(event.target.value) : value))} /></label>)}<div className="allocation-total"><span>Total distribuído</span><strong>{brl.format(allocationTotal)}</strong></div></section>
@@ -3520,7 +3735,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
     expense: { mark: "DE", label: "Compromisso financeiro", description: "Registre origem, vencimento, valor e situação da obrigação." },
   }[kind];
   const [portfolioOwnerType, setPortfolioOwnerType] = useState<Tenant["type"]>(documentDigits(portfolio?.document ?? "").length === 11 ? "PF" : "PJ");
-  const [portfolioDocument, setPortfolioDocument] = useState(portfolio?.document ?? "");
+  const [portfolioDocument, setPortfolioDocument] = useState(withoutPlaceholder(portfolio?.document));
   const [portfolioStep, setPortfolioStep] = useState(1);
   const [portfolioReview, setPortfolioReview] = useState<Record<string, string>>({});
   const [propertyStep, setPropertyStep] = useState(1);
@@ -3530,7 +3745,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
   const [tenantStep, setTenantStep] = useState(1);
   const [tenantReview, setTenantReview] = useState<Record<string, string>>({});
   const [tenantType, setTenantType] = useState<Tenant["type"]>(tenant?.type ?? "PJ");
-  const [tenantDocument, setTenantDocument] = useState(tenant?.document ?? "");
+  const [tenantDocument, setTenantDocument] = useState(withoutPlaceholder(tenant?.document));
   const [tenantDocumentError, setTenantDocumentError] = useState("");
   const [contractStep, setContractStep] = useState(1);
   const [contractReview, setContractReview] = useState<Record<string, string>>({});
@@ -3542,6 +3757,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
   const [contractAdjustmentIndex, setContractAdjustmentIndex] = useState("IPCA");
   const [contractGuaranteeType, setContractGuaranteeType] = useState("Sem garantia");
   const [contractDocumentName, setContractDocumentName] = useState("");
+  const [contractDocumentFiles, setContractDocumentFiles] = useState<File[]>([]);
   const [contractRules, setContractRules] = useState<ContractChargeRule[]>([
     { name: "Aluguel", responsibility: "Locatário", calculation: "Valor fixo", amount: 0, dueRule: "Mesmo dia do aluguel", recurrence: "Mensal", proofRequired: false },
     { name: "IPTU", responsibility: "Locatário", calculation: "Valor variável", amount: 0, dueRule: "Mesmo dia do aluguel", recurrence: "Mensal", proofRequired: true },
@@ -3552,6 +3768,9 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
   const [chargeContractId, setChargeContractId] = useState(initialChargeContract?.id ?? "");
   const [chargeCompetence, setChargeCompetence] = useState(defaultChargeCompetence);
   const [chargeItems, setChargeItems] = useState<ChargeDraftItem[]>(() => initialChargeContract ? buildChargeItemsFromContract(initialChargeContract, defaultChargeCompetence) : []);
+  const [chargeDocumentNames, setChargeDocumentNames] = useState<string[]>([]);
+  const [chargeDocumentFiles, setChargeDocumentFiles] = useState<File[]>([]);
+  const [chargeItemFiles, setChargeItemFiles] = useState<Record<number, File[]>>({});
   const [chargeItemsDirty, setChargeItemsDirty] = useState(false);
   const [chargeInclusionType, setChargeInclusionType] = useState("Normal");
   const [expenseStep, setExpenseStep] = useState(1);
@@ -3560,6 +3779,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
   const [expenseEntryType, setExpenseEntryType] = useState("Única");
   const [expenseAlreadyPaid, setExpenseAlreadyPaid] = useState(false);
   const [expenseAttachmentName, setExpenseAttachmentName] = useState("");
+  const [expenseAttachmentFiles, setExpenseAttachmentFiles] = useState<File[]>([]);
   const [documents, setDocuments] = useState<LocalDocument[]>(initialDocuments);
   const [categorizedDocuments, setCategorizedDocuments] = useState<CategorizedDocuments>(initialCategorizedDocuments);
   const initialDocumentIds = useRef(new Set([...initialDocuments, ...flattenCategorizedDocuments(initialCategorizedDocuments)].map((document) => document.id)));
@@ -3627,6 +3847,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
     guardChargeItemsReplacement("contrato", () => {
       setChargeContractId(nextContractId);
       setChargeItems(buildChargeItemsFromContract(nextContract, chargeCompetence));
+      setChargeItemFiles({});
       setChargeItemsDirty(false);
     });
   };
@@ -3636,6 +3857,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
     guardChargeItemsReplacement("competência", () => {
       setChargeCompetence(nextCompetence);
       if (selectedContract) setChargeItems(buildChargeItemsFromContract(selectedContract, nextCompetence));
+      setChargeItemFiles({});
       setChargeItemsDirty(false);
     });
   };
@@ -3915,7 +4137,8 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
     setSaving(true);
     window.setTimeout(async () => {
       try {
-        await onSave(data, supportsDocumentTopics ? categorizedDocuments : supportsDocuments ? documents : undefined);
+        const linkedUploads: PendingLinkedUploads | undefined = kind === 'contract' ? { contractFiles: contractDocumentFiles } : kind === 'charge' ? { chargeFiles: chargeDocumentFiles, chargeItemFiles } : kind === 'expense' ? { expenseFiles: expenseAttachmentFiles } : undefined;
+        await onSave(data, supportsDocumentTopics ? categorizedDocuments : supportsDocuments ? documents : linkedUploads);
       } catch (error) {
         setSaving(false);
         setFormError(error instanceof Error ? error.message : "Não foi possível salvar. Tente novamente.");
@@ -3999,19 +4222,83 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
   const chargeReviewValue = (value: string | undefined, fallback = "Não informado") => value?.trim() || fallback;
   const chargeReviewTotal = chargeItems.reduce((sum, item) => sum + (Number.isFinite(item.amount) ? item.amount : 0), 0);
   const expenseReviewValue = (value: string | undefined, fallback = "Não informado") => value?.trim() || fallback;
-  return <div className="modal-layer" role="dialog" aria-modal="true" aria-label={config[1]}><button type="button" className="drawer-backdrop" onClick={requestClose} aria-label="Fechar formulário" /><form ref={formRef} className={`receipt-modal entity-modal entity-${kind}-modal${isWizard ? " entity-wizard-modal" : ""}`} noValidate onSubmit={handleSubmit} onInputCapture={clearFieldError} onChange={onFormChange}><header className="entity-form-hero"><span className="entity-form-mark" aria-hidden="true">{presentation.mark}</span><div>{!isWizard && <p>{presentation.label}</p>}<h2>{config[1]}</h2><span>{isWizard ? currentStepDescriptions[currentStep - 1] : presentation.description}</span></div><b>{portfolio || property || unit || tenant ? "Modo de edição" : "Novo cadastro"}</b><button type="button" className="close-button" onClick={requestClose} aria-label="Fechar formulário"><X aria-hidden="true" /></button></header>{isWizard && <nav className="portfolio-form-progress" aria-label={`Progresso do cadastro de ${wizardEntityLabel}`} role="progressbar" aria-valuemin={1} aria-valuemax={currentStepDescriptions.length} aria-valuenow={currentStep}>{currentStepDescriptions.map((_, index) => <span key={index} aria-label={`Etapa ${index + 1}`} className={index + 1 <= currentStep ? "is-complete" : ""} aria-current={index + 1 === currentStep ? "step" : undefined} />)}</nav>}<div className="entity-modal-body"><InlineFieldError message={formError || (kind === "charge" && chargeStep > 1 ? chargeBusinessError : "")} /><div className="form-grid entity-grid">
+  type StructureFormKind = "portfolio" | "property" | "unit" | "tenant" | "contract" | "charge" | "expense";
+  const structureFormPresentation: Record<StructureFormKind, { eyebrow: string; railDescription: string; stepTitles: string[]; stepHeadings: string[]; stepLabels: string[]; stepMeta: string[] }> = {
+    portfolio: {
+      eyebrow: "Estrutura patrimonial",
+      railDescription: "Três etapas para organizar a carteira e sua administração.",
+      stepTitles: ["Identificação da carteira", "Administração da carteira", "Revisão da carteira"],
+      stepHeadings: ["Como esta carteira será identificada?", "Quem acompanhará esta carteira?", "Confira antes de salvar"],
+      stepLabels: ["Identificação", "Administração", "Revisão"],
+      stepMeta: ["Titularidade", "Dados opcionais", "Conferência final"],
+    },
+    property: {
+      eyebrow: "Ativo imobiliário",
+      railDescription: "Quatro etapas para estruturar o ativo com segurança.",
+      stepTitles: ["Identificação do imóvel", "Localização do imóvel", "Registros e administração", "Revisão do imóvel"],
+      stepHeadings: ["Qual imóvel fará parte do portfólio?", "Onde este imóvel acontece?", "Complete os dados do ativo", "Confira antes de salvar"],
+      stepLabels: ["Identificação", "Localização", "Registros", "Revisão"],
+      stepMeta: ["Vínculo patrimonial", "Endereço cadastral", "Dados opcionais", "Conferência final"],
+    },
+    unit: {
+      eyebrow: "Espaço locável",
+      railDescription: "Três etapas para vincular e caracterizar a unidade.",
+      stepTitles: ["Vínculo e identificação", "Características da unidade", "Revisão da unidade"],
+      stepHeadings: ["Onde esta unidade está vinculada?", "Complete as características", "Confira antes de salvar"],
+      stepLabels: ["Vínculo", "Características", "Revisão"],
+      stepMeta: ["Imóvel e código", "Áreas e documentos", "Conferência final"],
+    },
+    tenant: {
+      eyebrow: "Relacionamento",
+      railDescription: "Quatro etapas para organizar cadastro, contato e cobrança.",
+      stepTitles: ["Identificação do locatário", "Contato e administração", "Cobrança e documentos", "Revisão do locatário"],
+      stepHeadings: ["Quem é este locatário?", "Como devemos entrar em contato?", "Complete o endereço de cobrança", "Confira antes de salvar"],
+      stepLabels: ["Identificação", "Contato", "Cobrança", "Revisão"],
+      stepMeta: ["Pessoa e documento", "Canais e imobiliária", "Endereço e anexos", "Conferência final"],
+    },
+    contract: {
+      eyebrow: "Relação locatícia",
+      railDescription: "Cinco etapas para estruturar vínculos, valores e condições do contrato.",
+      stepTitles: ["Vínculos do contrato", "Vigência e valores", "Reajuste e composição", "Garantia e documentos", "Revisão do contrato"],
+      stepHeadings: ["O que este contrato conecta?", "Defina vigência e condições financeiras", "Configure reajuste e composição", "Formalize garantia e documentos", "Confira antes de salvar"],
+      stepLabels: ["Vínculos", "Condições", "Composição", "Garantia", "Revisão"],
+      stepMeta: ["Ativos e locatário", "Prazos e pagamento", "Regras financeiras", "Documento e observações", "Conferência final"],
+    },
+    charge: {
+      eyebrow: "Gestão de recebíveis",
+      railDescription: "Três etapas para vincular, compor e revisar a cobrança.",
+      stepTitles: ["Origem da cobrança", "Composição da cobrança", "Revisão da cobrança"],
+      stepHeadings: ["De onde vem este recebível?", "Quais valores formam a cobrança?", "Confira antes de incluir"],
+      stepLabels: ["Origem", "Composição", "Revisão"],
+      stepMeta: ["Contrato e competência", "Itens e documentos", "Conferência final"],
+    },
+    expense: {
+      eyebrow: "Gestão de desembolsos",
+      railDescription: "Quatro etapas para classificar, programar e revisar a despesa.",
+      stepTitles: ["Origem da despesa", "Condições financeiras", "Documento e pagamento", "Revisão da despesa"],
+      stepHeadings: ["De onde nasce esta obrigação?", "Quando e como este valor vence?", "Quais registros acompanham a despesa?", "Confira antes de criar"],
+      stepLabels: ["Origem", "Condições", "Documento", "Revisão"],
+      stepMeta: ["Fornecedor e categoria", "Valor e vencimento", "Documento e baixa", "Conferência final"],
+    },
+  };
+  const structureLayout = ["portfolio", "property", "unit", "tenant", "contract", "charge", "expense"].includes(kind) ? structureFormPresentation[kind as StructureFormKind] : undefined;
+  const structureFormStyle = structureLayout ? ({ "--structure-step-count": structureLayout.stepLabels.length } as CSSProperties) : undefined;
+  return <div className="modal-layer" role="dialog" aria-modal="true" aria-label={config[1]}><button type="button" className="drawer-backdrop" onClick={requestClose} aria-label="Fechar formulário" /><form ref={formRef} className={`receipt-modal entity-modal entity-${kind}-modal${isWizard ? " entity-wizard-modal" : ""}${structureLayout ? " entity-structure-modal" : ""}`} noValidate onSubmit={handleSubmit} onInputCapture={clearFieldError} onChange={onFormChange}>{structureLayout && <aside className="structure-form-rail" aria-label={`Etapas do cadastro de ${wizardEntityLabel}`} style={structureFormStyle}><div className="structure-form-rail-brand"><span aria-hidden="true">L·R</span><strong>Cadastro guiado</strong></div><div className="structure-form-rail-title"><p>{structureLayout.eyebrow}</p><h2>{config[1]}</h2><span>{structureLayout.railDescription}</span></div><ol>{structureLayout.stepLabels.map((label, index) => { const step = index + 1; const state = step < currentStep ? "is-done" : step === currentStep ? "is-active" : ""; return <li className={state} key={label} aria-current={step === currentStep ? "step" : undefined}><i aria-hidden="true" /><strong>{label}</strong><small>{step < currentStep ? "Concluída" : step === currentStep ? `Etapa atual · ${step} de ${structureLayout.stepLabels.length}` : structureLayout.stepMeta[index]}</small></li>; })}</ol><p className="structure-form-rail-note">Os dados preenchidos permanecem no formulário enquanto você avança ou retorna entre etapas.</p></aside>}<header className="entity-form-hero"><span className="entity-form-mark" aria-hidden="true">{presentation.mark}</span><div>{!isWizard && <p>{presentation.label}</p>}<h2>{structureLayout ? structureLayout.stepTitles[currentStep - 1] : config[1]}</h2><span>{isWizard ? currentStepDescriptions[currentStep - 1] : presentation.description}</span></div><b>{portfolio || property || unit || tenant ? "Modo de edição" : "Novo cadastro"}</b><button type="button" className="close-button" onClick={requestClose} aria-label="Fechar formulário"><X aria-hidden="true" /></button></header>{isWizard && <nav className="portfolio-form-progress" aria-label={`Progresso do cadastro de ${wizardEntityLabel}`} role="progressbar" aria-valuemin={1} aria-valuemax={currentStepDescriptions.length} aria-valuenow={currentStep}>{currentStepDescriptions.map((_, index) => <span key={index} aria-label={`Etapa ${index + 1}`} className={index + 1 <= currentStep ? "is-complete" : ""} aria-current={index + 1 === currentStep ? "step" : undefined} />)}</nav>}<div className="entity-modal-body">{structureLayout && <header className="structure-form-step-intro"><p>{String(currentStep).padStart(2, "0")} · {structureLayout.stepLabels[currentStep - 1]}</p><h3>{structureLayout.stepHeadings[currentStep - 1]}</h3><span>{currentStepDescriptions[currentStep - 1]}</span></header>}<InlineFieldError message={formError || (kind === "charge" && chargeStep > 1 ? chargeBusinessError : "")} /><div className="form-grid entity-grid">
     {kind === "portfolio" && <>
+      {portfolio && <MissingDataNotice entidade="carteiras" id={portfolio.databaseId} />}
       <EntityFormSection index="01" title="Identificação e titularidade" description="Informe o nome da carteira e os dados do titular." className="portfolio-step portfolio-step-1" hidden={portfolioStep !== 1} hideHeader><label className="full-field">Nome da carteira<span className="portfolio-input-control"><input name="portfolioName" placeholder="Ex.: Carteira Atlas" defaultValue={portfolio?.name ?? ""} required /><BriefcaseBusiness aria-hidden="true" /></span></label><label>Tipo de titular<span className="portfolio-input-control"><select name="portfolioOwnerType" value={portfolioOwnerType} onChange={(event) => { const type = event.target.value as Tenant["type"]; setPortfolioOwnerType(type); setPortfolioDocument(maskTenantDocument(portfolioDocument, type)); }}><option value="PJ">Pessoa jurídica</option><option value="PF">Pessoa física</option></select><Landmark aria-hidden="true" /></span></label><label>Titular<span className="portfolio-input-control"><input name="portfolioHolder" placeholder="Razão social ou nome" defaultValue={portfolio?.holder ?? ""} required /><UsersRound aria-hidden="true" /></span></label><label className="full-field">{portfolioOwnerType === "PJ" ? "CNPJ" : "CPF"} do titular<span className="portfolio-input-control"><input name="portfolioDocument" inputMode="numeric" value={portfolioDocument} onChange={(event) => setPortfolioDocument(maskTenantDocument(event.target.value, portfolioOwnerType))} placeholder={portfolioOwnerType === "PJ" ? "00.000.000/0000-00" : "000.000.000-00"} required /><FileSignature aria-hidden="true" /></span></label></EntityFormSection>
       <EntityFormSection index="02" title="Administração (opcional)" description="Estas informações podem ser preenchidas depois." className="portfolio-step portfolio-step-2" hidden={portfolioStep !== 2} hideHeader><label className="full-field">Gestor responsável<span className="portfolio-input-control"><select name="portfolioManager" defaultValue={portfolio?.manager ?? ""}><option value="">Não definido</option>{MANAGER_OPTIONS.map((manager) => <option key={manager}>{manager}</option>)}</select><UsersRound aria-hidden="true" /></span></label><label>Descrição<span className="portfolio-input-control"><textarea name="portfolioDescription" rows={4} placeholder="Objetivo e escopo desta carteira" defaultValue={portfolio?.description ?? ""} /><ClipboardList aria-hidden="true" /></span></label><label>Observações internas<span className="portfolio-input-control"><textarea name="portfolioNotes" rows={4} defaultValue={portfolio?.notes ?? ""} /><FileSignature aria-hidden="true" /></span></label></EntityFormSection>
       {portfolioStep === 3 && <section className="portfolio-review-screen full-field" aria-labelledby="portfolio-review-title"><header><p className="eyebrow">Validação dos dados</p><h3 id="portfolio-review-title">Confira sua carteira antes de criar</h3><p>Revise as informações e volte a qualquer etapa para corrigir o que for necessário.</p></header><div className="portfolio-review-grid"><div><div><span>Identificação</span><strong>{portfolioReviewValue(portfolioReview.portfolioName)}</strong></div><button type="button" className="portfolio-review-edit" onClick={() => setPortfolioStep(1)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Titularidade</span><strong>{portfolioReviewValue(portfolioReview.portfolioHolder)}</strong><small>{portfolioReviewLabel} · {portfolioReviewValue(portfolioReview.portfolioDocument)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setPortfolioStep(1)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Administração</span><strong>{portfolioReviewValue(portfolioReview.portfolioManager, "Não definido")}</strong><small>Descrição: {portfolioReviewValue(portfolioReview.portfolioDescription, "Não informada")}</small><small>Observações: {portfolioReviewValue(portfolioReview.portfolioNotes, "Não informadas")}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setPortfolioStep(2)}><PencilLine aria-hidden="true" />Editar</button></div></div></section>}
     </>}
     {kind === "property" && <>
+      {property && <MissingDataNotice entidade="imoveis" id={property.databaseId} />}
       <EntityFormSection index="01" title="Identificação do imóvel" description="Todos os campos desta seção são obrigatórios." className="property-step property-step-1" hidden={propertyStep !== 1} hideHeader><label>Carteira<span className="portfolio-input-control"><select name="propertyPortfolio" defaultValue={property?.portfolio ?? portfolioOptions[0]?.name} required>{portfolioOptions.map((option) => <option key={option.id}>{option.name}</option>)}</select><BriefcaseBusiness aria-hidden="true" /></span></label><label>Tipo de empreendimento<span className="portfolio-input-control"><select name="propertyType" defaultValue={property?.propertyType ?? "Edifício comercial"} required>{PROPERTY_TYPE_OPTIONS.map((type) => <option key={type}>{type}</option>)}</select><Building2 aria-hidden="true" /></span></label><label className="full-field">Nome do imóvel<span className="portfolio-input-control"><input name="propertyName" placeholder="Ex.: Centro Empresarial Nexo" defaultValue={property?.name ?? ""} required /><Building2 aria-hidden="true" /></span></label></EntityFormSection>
-      <EntityFormSection index="02" title="Localização" description="Informe o endereço completo. Apenas o complemento é opcional." className="property-step property-step-2" hidden={propertyStep !== 2} hideHeader><label>CEP<span className="portfolio-input-control"><input name="propertyCep" inputMode="numeric" placeholder="00000-000" defaultValue={property?.cep ?? ""} required /><MapPin aria-hidden="true" /></span></label><label>Logradouro<span className="portfolio-input-control"><input name="propertyStreet" placeholder="Rua, avenida ou rodovia" defaultValue={property?.street ?? property?.address ?? ""} required /><MapPin aria-hidden="true" /></span></label><label>Número<span className="portfolio-input-control"><input name="propertyNumber" placeholder="Número ou S/N" defaultValue={property?.number ?? ""} required /><KeyRound aria-hidden="true" /></span></label><label>UF<span className="portfolio-input-control"><input name="propertyState" maxLength={2} placeholder="MG" defaultValue={property?.state ?? ""} required /><Landmark aria-hidden="true" /></span></label><label>Bairro<span className="portfolio-input-control"><input name="propertyDistrict" placeholder="Ex.: Savassi" defaultValue={property?.district ?? ""} required /><MapPin aria-hidden="true" /></span></label><label>Cidade<span className="portfolio-input-control"><input name="propertyCity" placeholder="Ex.: Belo Horizonte" defaultValue={property?.city ?? ""} required /><MapPin aria-hidden="true" /></span></label><label className="full-field">Complemento (opcional)<span className="portfolio-input-control"><input name="propertyComplement" placeholder="Torre, bloco ou referência" defaultValue={property?.complement ?? ""} /><DoorOpen aria-hidden="true" /></span></label></EntityFormSection>
+      <EntityFormSection index="02" title="Localização" description="Informe o endereço completo. Apenas o complemento é opcional." className="property-step property-step-2" hidden={propertyStep !== 2} hideHeader><label>CEP<span className="portfolio-input-control"><input name="propertyCep" inputMode="numeric" placeholder="00000-000" defaultValue={property?.cep ?? ""} required /><MapPin aria-hidden="true" /></span></label><label>Logradouro<span className="portfolio-input-control"><input name="propertyStreet" placeholder="Rua, avenida ou rodovia" defaultValue={withoutPlaceholder(property?.street ?? property?.address)} required /><MapPin aria-hidden="true" /></span></label><label>Número<span className="portfolio-input-control"><input name="propertyNumber" placeholder="Número ou S/N" defaultValue={property?.number ?? ""} required /><KeyRound aria-hidden="true" /></span></label><label>UF<span className="portfolio-input-control"><input name="propertyState" maxLength={2} placeholder="MG" defaultValue={property?.state ?? ""} required /><Landmark aria-hidden="true" /></span></label><label>Bairro<span className="portfolio-input-control"><input name="propertyDistrict" placeholder="Ex.: Savassi" defaultValue={property?.district ?? ""} required /><MapPin aria-hidden="true" /></span></label><label>Cidade<span className="portfolio-input-control"><input name="propertyCity" placeholder="Ex.: Belo Horizonte" defaultValue={property?.city ?? ""} required /><MapPin aria-hidden="true" /></span></label><label className="full-field">Complemento (opcional)<span className="portfolio-input-control"><input name="propertyComplement" placeholder="Torre, bloco ou referência" defaultValue={property?.complement ?? ""} /><DoorOpen aria-hidden="true" /></span></label></EntityFormSection>
       <EntityFormSection index="03" title="Dados registrais e administração" description="Campos opcionais. Você pode completar estas informações depois." className="property-step property-step-3" hidden={propertyStep !== 3} hideHeader><label>Inscrição imobiliária / IPTU<span className="portfolio-input-control"><input name="propertyMunicipalRegistration" placeholder="Ex.: 123.456.789" defaultValue={property?.municipalRegistration ?? ""} /><FileSignature aria-hidden="true" /></span></label><label>Matrícula<span className="portfolio-input-control"><input name="propertyRegistryNumber" placeholder="Ex.: 45.678" defaultValue={property?.registryNumber ?? ""} /><FileSignature aria-hidden="true" /></span></label><label>Cartório de registro<span className="portfolio-input-control"><input name="propertyRegistryOffice" placeholder="Ex.: 1º Ofício de Registro de Imóveis" defaultValue={property?.registryOffice ?? ""} /><Landmark aria-hidden="true" /></span></label><label>Gestor responsável<span className="portfolio-input-control"><select name="propertyManager" defaultValue={property?.manager ?? ""}><option value="">Não definido</option>{MANAGER_OPTIONS.map((manager) => <option key={manager}>{manager}</option>)}</select><UsersRound aria-hidden="true" /></span></label><label className="full-field">Observações<span className="portfolio-input-control"><textarea name="propertyNotes" rows={3} defaultValue={property?.notes ?? ""} /><ClipboardList aria-hidden="true" /></span></label></EntityFormSection>
       {propertyStep === 4 && <section className="portfolio-review-screen full-field" aria-labelledby="property-review-title"><header><p className="eyebrow">Validação dos dados</p><h3 id="property-review-title">Confira seu imóvel antes de criar</h3><p>Revise as informações e volte a qualquer etapa para corrigir o que for necessário.</p></header><div className="portfolio-review-grid"><div><div><span>Identificação</span><strong>{propertyReviewValue(propertyReview.propertyName)}</strong><small>{propertyReviewValue(propertyReview.propertyType)} · {propertyReviewValue(propertyReview.propertyPortfolio)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setPropertyStep(1)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Localização</span><strong>{propertyReviewValue(propertyReview.propertyStreet)}, {propertyReviewValue(propertyReview.propertyNumber)}</strong><small>{propertyReviewValue(propertyReview.propertyDistrict)} · {propertyReviewValue(propertyReview.propertyCity)}/{propertyReviewValue(propertyReview.propertyState)} · CEP {propertyReviewValue(propertyReview.propertyCep)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setPropertyStep(2)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Registro e administração</span><strong>{propertyReviewValue(propertyReview.propertyManager, "Não definido")}</strong><small>Inscrição: {propertyReviewValue(propertyReview.propertyMunicipalRegistration, "Não informada")}</small><small>Matrícula: {propertyReviewValue(propertyReview.propertyRegistryNumber, "Não informada")}</small><small>Observações: {propertyReviewValue(propertyReview.propertyNotes, "Não informadas")}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setPropertyStep(3)}><PencilLine aria-hidden="true" />Editar</button></div></div></section>}
     </>}
     {kind === "unit" && <>
+      {unit && <MissingDataNotice entidade="unidades" id={unit.databaseId} />}
       <EntityFormSection index="01" title="Vínculo e identificação" description="Imóvel, tipo e código são obrigatórios. Novas unidades são cadastradas como disponíveis." className="unit-step unit-step-1" hidden={unitStep !== 1} hideHeader>
         {unit?.occupied && <p className="form-help full-field" id="unit-identity-help">Unidade ocupada: imóvel, tipo e código estão protegidos para preservar os vínculos. Os demais dados podem ser atualizados.</p>}
         <label>Imóvel<span className="portfolio-input-control"><select name="unitProperty" defaultValue={unit?.property ?? propertyOptions[0]?.name} required disabled={unit?.occupied} aria-describedby={unit?.occupied ? "unit-identity-help" : undefined}>{propertyOptions.map((option) => <option key={option.id}>{option.name}</option>)}</select><Building2 aria-hidden="true" /></span></label>
@@ -4026,6 +4313,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
       {unitStep === 3 && <section className="portfolio-review-screen full-field" aria-labelledby="unit-review-title"><header><p className="eyebrow">Validação dos dados</p><h3 id="unit-review-title">Confira sua unidade antes de criar</h3><p>Revise as informações e volte a qualquer etapa para corrigir o que for necessário.</p></header><div className="portfolio-review-grid"><div><div><span>Vínculo</span><strong>{unitReviewValue(unitReview.unitProperty)}</strong><small>{unitReviewValue(unitReview.unitType)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setUnitStep(1)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Identificação</span><strong>{unitReviewValue(unitReview.unitCode)}</strong><small>Bloco/torre/setor: {unitReviewValue(unitReview.unitBlock)}</small><small>Pavimento: {unitReviewValue(unitReview.unitFloor)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setUnitStep(1)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Características</span><strong>{unitReview.unitArea?.trim() ? `${unitReview.unitArea} m²` : "Não informada"}</strong><small>Área total: {unitReview.unitTotalArea?.trim() ? `${unitReview.unitTotalArea} m²` : "Não informada"}</small><small>Inscrição: {unitReviewValue(unitReview.unitMunicipalRegistration, "Não informada")}</small><small>Observações: {unitReviewValue(unitReview.unitNotes, "Não informadas")}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setUnitStep(2)}><PencilLine aria-hidden="true" />Editar</button></div></div></section>}
     </>}
     {kind === "tenant" && <>
+      {tenant && <MissingDataNotice entidade="locatarios" id={tenant.databaseId} />}
       <EntityFormSection index="01" title="Identificação do locatário" description="Informe tipo, nome e CPF/CNPJ." className="tenant-step tenant-step-1" hidden={tenantStep !== 1} hideHeader><label>Tipo de pessoa<span className="portfolio-input-control"><select name="tenantType" value={tenantType} onChange={(event) => { const nextType = event.target.value as Tenant["type"]; setTenantType(nextType); setTenantDocument(maskTenantDocument(tenantDocument, nextType)); setTenantDocumentError(""); }} required><option value="PJ">Pessoa jurídica</option><option value="PF">Pessoa física</option></select><UsersRound aria-hidden="true" /></span></label><label>{tenantType === "PJ" ? "Razão social" : "Nome completo"}<span className="portfolio-input-control"><input name="tenantName" placeholder={tenantType === "PJ" ? "Ex.: Comércio Aurora Ltda" : "Ex.: Maria Aparecida Souza"} defaultValue={tenant?.name ?? ""} required /><UsersRound aria-hidden="true" /></span></label>{tenantType === "PJ" && <label>Nome fantasia (opcional)<span className="portfolio-input-control"><input name="tenantTradeName" placeholder="Ex.: Aurora Café" defaultValue={tenant?.tradeName ?? ""} /><BriefcaseBusiness aria-hidden="true" /></span></label>}<label className="full-field">{tenantType === "PJ" ? "CNPJ" : "CPF"}<span className="portfolio-input-control"><input name="tenantDocument" inputMode="numeric" aria-label={tenantType === "PJ" ? "CNPJ" : "CPF"} aria-describedby="tenant-document-help" maxLength={tenantType === "PJ" ? 18 : 14} value={tenantDocument} onChange={(event) => { const masked = maskTenantDocument(event.target.value, tenantType); setTenantDocument(masked); setTenantDocumentError(""); }} onBlur={() => tenantDocument && setTenantDocumentError(getTenantDocumentError(tenantDocument, tenantType))} aria-invalid={tenantDocumentError ? "true" : undefined} required /><FileSignature aria-hidden="true" /></span><small id="tenant-document-help" className={tenantDocumentError ? "field-error" : "field-help"}>{tenantDocumentError || "O documento será validado e verificado contra duplicidades."}</small></label></EntityFormSection>
       <EntityFormSection index="02" title="Contato e administração" description="É necessário informar ao menos um canal para comunicação e cobrança." className="tenant-step tenant-step-2" hidden={tenantStep !== 2} hideHeader>{tenantType === "PJ" && <label>Pessoa de contato<span className="portfolio-input-control"><input name="tenantContactName" placeholder="Ex.: Financeiro" defaultValue={tenant?.contactName ?? ""} /><UsersRound aria-hidden="true" /></span></label>}<label>Telefone / WhatsApp<span className="portfolio-input-control"><input name="tenantPhone" type="tel" placeholder="(31) 99999-9999" defaultValue={tenant?.phone ?? ""} /><Phone aria-hidden="true" /></span></label><label>E-mail<span className="portfolio-input-control"><input name="tenantEmail" type="email" placeholder="financeiro@empresa.com.br" defaultValue={tenant?.email ?? ""} /><AtSign aria-hidden="true" /></span></label><label>Canal preferencial<span className="portfolio-input-control"><select name="tenantPreferredChannel" defaultValue={tenant?.preferredChannel ?? "E-mail"}><option>E-mail</option><option>WhatsApp</option><option>Telefone</option><option>Correspondência</option></select><Handshake aria-hidden="true" /></span></label><label className="full-field">Imobiliária responsável (opcional)<span className="portfolio-input-control"><select name="tenantResponsibleAgency" aria-label="Imobiliária" aria-describedby="tenant-agency-help" defaultValue={tenant?.responsibleAgencyId ?? ""}><option value="">Sem imobiliária responsável</option>{agencyOptions.map((agency) => <option value={agency.id} key={agency.id}>{agency.tradeName || agency.name} · {agency.creci}</option>)}</select><Building2 aria-hidden="true" /></span><small id="tenant-agency-help" className="field-help">Novas imobiliárias podem ser cadastradas diretamente na aba de locatários.</small></label></EntityFormSection>
       <EntityFormSection index="03" title="Endereço de cobrança" description="Campos opcionais. Preencha quando precisar de correspondência ou comunicação formal." className="tenant-step tenant-step-3" hidden={tenantStep !== 3} hideHeader>{tenant?.billingAddress && <p className="form-help full-field">Endereço atual: {tenant.billingAddress}. Deixe os campos de endereço vazios para mantê-lo ou preencha o novo endereço completo para substituí-lo.</p>}<label>CEP<span className="portfolio-input-control"><input name="tenantBillingCep" inputMode="numeric" placeholder="00000-000" /><MapPin aria-hidden="true" /></span></label><label>Logradouro<span className="portfolio-input-control"><input name="tenantBillingStreet" placeholder="Rua, avenida ou rodovia" /><MapPin aria-hidden="true" /></span></label><label>Número<span className="portfolio-input-control"><input name="tenantBillingNumber" placeholder="Número ou S/N" /><KeyRound aria-hidden="true" /></span></label><label>Complemento<span className="portfolio-input-control"><input name="tenantBillingComplement" placeholder="Sala, andar ou referência" /><DoorOpen aria-hidden="true" /></span></label><label>Bairro<span className="portfolio-input-control"><input name="tenantBillingDistrict" placeholder="Ex.: Savassi" /><MapPin aria-hidden="true" /></span></label><label>Cidade<span className="portfolio-input-control"><input name="tenantBillingCity" placeholder="Ex.: Belo Horizonte" /><MapPin aria-hidden="true" /></span></label><label>UF<span className="portfolio-input-control"><input name="tenantBillingState" maxLength={2} placeholder="MG" /><Landmark aria-hidden="true" /></span></label>{tenantType === "PJ" && <label>Inscrição municipal<span className="portfolio-input-control"><input name="tenantMunicipalRegistration" placeholder="Ex.: 123.456.789" defaultValue={tenant?.municipalRegistration ?? ""} /><FileSignature aria-hidden="true" /></span></label>}<label className="full-field">Observações internas<span className="portfolio-input-control"><textarea name="tenantNotes" rows={3} defaultValue={tenant?.notes ?? ""} /><ClipboardList aria-hidden="true" /></span></label></EntityFormSection>
@@ -4038,7 +4326,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
         <label>Fornecedor / beneficiário<span className="portfolio-input-control"><input name="expenseSupplier" list="expense-supplier-options" placeholder="Busque ou informe o fornecedor" required /><BriefcaseBusiness aria-hidden="true" /></span><datalist id="expense-supplier-options">{supplierOptions.map((supplier) => <option value={supplier} key={supplier} />)}</datalist></label>
         <label>Categoria<span className="portfolio-input-control"><select name="expenseCategory" required>{EXPENSE_CATEGORY_OPTIONS.map((category) => <option key={category}>{category}</option>)}</select><SlidersHorizontal aria-hidden="true" /></span></label>
         <label className="full-field">Descrição<span className="portfolio-input-control"><input name="expenseDescription" placeholder="Origem ou finalidade da despesa" required /><ReceiptText aria-hidden="true" /></span></label>
-        <label>Alocação<span className="portfolio-input-control"><select name="expenseAllocationType" value={expenseAllocationType} onChange={(event) => setExpenseAllocationType(event.target.value)}><option>Geral da operação</option><option>Carteira</option><option>Imóvel</option><option>Unidade</option><option>Contrato</option></select><Landmark aria-hidden="true" /></span></label>
+        <label className={expenseAllocationOptions.length > 0 ? undefined : "full-field"}>Alocação<span className="portfolio-input-control"><select name="expenseAllocationType" value={expenseAllocationType} onChange={(event) => setExpenseAllocationType(event.target.value)}><option>Geral da operação</option><option>Carteira</option><option>Imóvel</option><option>Unidade</option><option>Contrato</option></select><Landmark aria-hidden="true" /></span></label>
         {expenseAllocationOptions.length > 0 && <label>Registro vinculado<span className="portfolio-input-control"><select name="expenseAllocationId" required><option value="" disabled>Selecione</option>{expenseAllocationOptions.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}</select><Building2 aria-hidden="true" /></span></label>}
       </EntityFormSection>
       <EntityFormSection index="02" title="Condições financeiras" description="Competência e vencimento são controles diferentes." className="expense-step expense-step-2" hidden={expenseStep !== 2} hideHeader>
@@ -4046,16 +4334,16 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
         <label>Competência<input name="expenseCompetence" type="month" defaultValue={currentMonthInputValue()} required /></label>
         <label>Data de vencimento<input name="expenseDueDate" type="date" required /></label>
         <label>Previsão de pagamento (opcional)<input name="expensePlannedDate" type="date" /></label>
-        <label>Tipo de lançamento<span className="portfolio-input-control"><select name="expenseEntryType" value={expenseEntryType} onChange={(event) => setExpenseEntryType(event.target.value)}><option>Única</option><option>Parcelada</option><option>Recorrente</option></select><RotateCcw aria-hidden="true" /></span></label>
+        <label className={expenseEntryType === "Única" ? "full-field" : undefined}>Tipo de lançamento<span className="portfolio-input-control"><select name="expenseEntryType" value={expenseEntryType} onChange={(event) => setExpenseEntryType(event.target.value)}><option>Única</option><option>Parcelada</option><option>Recorrente</option></select><RotateCcw aria-hidden="true" /></span></label>
         {expenseEntryType !== "Única" && <label>{expenseEntryType === "Parcelada" ? "Quantidade de parcelas" : "Periodicidade"}<input name="expenseRecurrence" type={expenseEntryType === "Parcelada" ? "number" : "text"} min={expenseEntryType === "Parcelada" ? 2 : undefined} placeholder={expenseEntryType === "Parcelada" ? "Ex.: 6" : "Ex.: Mensal"} required /></label>}
       </EntityFormSection>
       <EntityFormSection index="03" title="Documento e pagamento" description="Guarde referências para auditoria e revele a baixa somente quando necessário." className="expense-step expense-step-3" hidden={expenseStep !== 3} hideHeader>
         <label>Tipo de documento<span className="portfolio-input-control"><select name="expenseDocumentType"><option value="">Não informado</option>{DOCUMENT_TYPE_OPTIONS.map((type) => <option key={type}>{type}</option>)}</select><FileSignature aria-hidden="true" /></span></label>
         <label>Número do documento<span className="portfolio-input-control"><input name="expenseDocumentNumber" placeholder="Ex.: NF-e 4521" /><KeyRound aria-hidden="true" /></span></label>
         <label>Data de emissão<input name="expenseIssueDate" type="date" /></label>
-        <FileField label="Anexo" optional hint="Nota, guia, boleto ou contrato relacionado." accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx" value={expenseAttachmentName ? [expenseAttachmentName] : []} onChange={(names) => setExpenseAttachmentName(names[0] ?? "")} /><input type="hidden" name="expenseAttachmentName" value={expenseAttachmentName} />
+        <FileField label="Anexo" optional hint="Nota, guia, boleto ou contrato relacionado." accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx" value={expenseAttachmentName ? [expenseAttachmentName] : []} onChange={(names) => setExpenseAttachmentName(names[0] ?? "")} onFilesChange={setExpenseAttachmentFiles} /><input type="hidden" name="expenseAttachmentName" value={expenseAttachmentName} />
         <label className="full-field check-inline"><input name="expenseAlreadyPaid" type="checkbox" checked={expenseAlreadyPaid} onChange={(event) => setExpenseAlreadyPaid(event.target.checked)} />Esta despesa já foi paga</label>
-        {expenseAlreadyPaid && <><label>Data do pagamento<input name="expensePaidDate" type="date" defaultValue={DEMO_DATE_ISO} required /></label><label>Forma de pagamento<span className="portfolio-input-control"><select name="expensePaymentMethod" required>{PAYMENT_METHOD_OPTIONS.map((method) => <option key={method}>{method}</option>)}</select><WalletCards aria-hidden="true" /></span></label><label>Conta financeira<span className="portfolio-input-control"><select name="expenseFinancialAccount" required>{FINANCIAL_ACCOUNT_OPTIONS.map((account) => <option key={account}>{account}</option>)}</select><Landmark aria-hidden="true" /></span></label></>}
+        {expenseAlreadyPaid && <><label>Data do pagamento<input name="expensePaidDate" type="date" defaultValue={DEMO_DATE_ISO} required /></label><label>Forma de pagamento<span className="portfolio-input-control"><select name="expensePaymentMethod" required>{PAYMENT_METHOD_OPTIONS.map((method) => <option key={method}>{method}</option>)}</select><WalletCards aria-hidden="true" /></span></label><label className="full-field">Conta financeira<span className="portfolio-input-control"><select name="expenseFinancialAccount" required>{FINANCIAL_ACCOUNT_OPTIONS.map((account) => <option key={account}>{account}</option>)}</select><Landmark aria-hidden="true" /></span></label></>}
         <label className="full-field">Observações<span className="portfolio-input-control"><textarea name="expenseNotes" rows={3} /><ClipboardList aria-hidden="true" /></span></label>
         <p className="form-help full-field">O status será calculado pela data de vencimento e pelas baixas registradas.</p>
       </EntityFormSection>
@@ -4102,7 +4390,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
       <EntityFormSection index="04" title="Garantia e documento" description="Detalhe a garantia quando houver e anexe o instrumento contratual." className="contract-step contract-step-4" hidden={contractStep !== 4} hideHeader>
         <label>Modalidade de garantia<span className="portfolio-input-control"><select name="contractGuaranteeType" value={contractGuaranteeType} onChange={(event) => setContractGuaranteeType(event.target.value)}><option>Sem garantia</option><option>Caução</option><option>Fiador</option><option>Seguro-fiança</option><option>Título de capitalização</option><option>Outra</option></select><Landmark aria-hidden="true" /></span></label>
         {contractGuaranteeType !== "Sem garantia" && <label className="full-field">Detalhes da garantia<span className="portfolio-input-control"><textarea name="contractGuaranteeDetails" rows={3} placeholder="Valor, garantidor, validade ou referência da apólice" required /><ClipboardList aria-hidden="true" /></span></label>}
-        <FileField className="full-field" label="Contrato assinado" optional hint="PDF ou imagem do instrumento contratual." accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" value={contractDocumentName ? [contractDocumentName] : []} onChange={(names) => setContractDocumentName(names[0] ?? "")} />
+        <FileField className="full-field" label="Contrato assinado" optional hint="PDF ou imagem do instrumento contratual." accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" value={contractDocumentName ? [contractDocumentName] : []} onChange={(names) => setContractDocumentName(names[0] ?? "")} onFilesChange={setContractDocumentFiles} />
         <label className="full-field">Observações internas<span className="portfolio-input-control"><textarea name="contractNotes" rows={3} /><ClipboardList aria-hidden="true" /></span></label>
       </EntityFormSection>
       {contractStep === 5 && <section className="portfolio-review-screen full-field" aria-labelledby="contract-review-title"><header><p className="eyebrow">Validação dos dados</p><h3 id="contract-review-title">Confira o contrato antes de criar</h3><p>Revise as informações e volte a qualquer etapa para corrigir o que for necessário.</p></header><div className="portfolio-review-grid"><div><div><span>Vínculos</span><strong>{contractReviewTenant ? contractReviewTenant.name : "Locatário não selecionado"}</strong><small>{contractReviewValue(contractReview.contractPortfolio)} · {contractReviewValue(contractReview.contractProperty)}</small><small>{selectedUnits.length} unidade{selectedUnits.length === 1 ? "" : "s"}: {contractReviewUnitNames || "nenhuma"}</small><small>Finalidade: {contractReviewValue(contractReview.contractPurpose)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setContractStep(1)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Vigência e valores</span><strong>{contractReviewValue(contractReview.contractStart, "—")} → {contractReviewValue(contractReview.contractEnd, "—")}</strong><small>Aluguel base: {contractReview.contractRent?.trim() ? brl.format(Number(contractReview.contractRent)) : "Não informado"}</small><small>Vencimento dia {contractReviewValue(contractReview.contractDueDay)} · {contractReviewValue(contractReview.contractPaymentReference)}</small><small>Forma: {contractReviewValue(contractReview.contractPaymentMethod)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setContractStep(2)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Reajuste e composição</span><strong>{contractReview.contractAdjustmentIndex === "Sem reajuste" ? "Sem reajuste" : `${contractReviewValue(contractReview.contractAdjustmentIndex)} · a cada ${contractReviewValue(contractReview.contractAdjustmentPeriod, "—")} meses`}</strong><small>Multa {contractReviewValue(contractReview.contractLateFee, "0")}% · Juros {contractReviewValue(contractReview.contractMonthlyInterest, "0")}%/mês</small><small>{contractRules.length} {contractRules.length === 1 ? "item" : "itens"} na composição financeira</small></div><button type="button" className="portfolio-review-edit" onClick={() => setContractStep(3)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Garantia e documento</span><strong>{contractGuaranteeType}</strong><small>Contrato assinado: {contractDocumentName || "não anexado"}</small><small>Observações: {contractReviewValue(contractReview.contractNotes, "Não informadas")}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setContractStep(4)}><PencilLine aria-hidden="true" />Editar</button></div></div></section>}
@@ -4125,16 +4413,17 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
             <label className="charge-item-reference">Referência<input value={item.reference ?? ""} placeholder="Ex.: Parcela 08/12" onChange={(event) => { setChargeItems((items) => items.map((value, position) => position === index ? { ...value, reference: event.target.value } : value)); setChargeItemsDirty(true); }} /></label>
             <label>Vencimento<input type="date" value={item.due} onChange={(event) => { setChargeItems((items) => items.map((value, position) => position === index ? { ...value, due: event.target.value } : value)); setChargeItemsDirty(true); }} aria-invalid={!/^\d{4}-\d{2}-\d{2}$/.test(item.due) ? "true" : undefined} required /></label>
             <label>Valor<input type="number" min="0.01" step="0.01" value={item.amount} onChange={(event) => { setChargeItems((items) => items.map((value, position) => position === index ? { ...value, amount: Number(event.target.value) } : value)); setChargeItemsDirty(true); }} aria-invalid={!Number.isFinite(item.amount) || item.amount <= 0 ? "true" : undefined} required /></label>
-            <FileField className="charge-item-proof" label="Documento de suporte" optional hint="Para itens variáveis." accept=".pdf,.jpg,.jpeg,.png" value={item.supportDocumentName ? [item.supportDocumentName] : []} onChange={(names) => { const supportDocumentName = names[0] ?? ""; setChargeItems((items) => items.map((value, position) => position === index ? { ...value, supportDocumentName } : value)); setChargeItemsDirty(true); }} />
-            <button type="button" className="remove-button" onClick={() => { setChargeItems((items) => items.filter((_, position) => position !== index)); setChargeItemsDirty(true); }}>Remover</button>
+            <FileField className="charge-item-proof" label="Documento de suporte" optional hint="Para itens variáveis." accept=".pdf,.jpg,.jpeg,.png" value={item.supportDocumentName ? [item.supportDocumentName] : []} onChange={(names) => { const supportDocumentName = names[0] ?? ""; setChargeItems((items) => items.map((value, position) => position === index ? { ...value, supportDocumentName } : value)); setChargeItemsDirty(true); }} onFilesChange={(files) => setChargeItemFiles((current) => ({ ...current, [index]: files }))} />
+            <button type="button" className="remove-button" onClick={() => { setChargeItems((items) => items.filter((_, position) => position !== index)); setChargeItemFiles((current) => Object.fromEntries(Object.entries(current).filter(([position]) => Number(position) !== index).map(([position, files]) => [Number(position) > index ? Number(position) - 1 : Number(position), files]))); setChargeItemsDirty(true); }}>Remover</button>
           </div>)}
           <div className="builder-total"><span>Total previsto</span><strong>{brl.format(chargeReviewTotal)}</strong></div>
         </div>
+        <FileField className="full-field" multiple label="Anexos gerais da cobrança" optional hint="Boleto, memória de cálculo ou outros documentos aplicáveis à cobrança." accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx" value={chargeDocumentNames} onChange={setChargeDocumentNames} onFilesChange={setChargeDocumentFiles} />
         <p className="form-help full-field">Os vencimentos podem ficar fora do mês de competência quando a regra contratual exigir, como no pagamento em mês vencido.</p>
       </EntityFormSection>
       {chargeStep === 3 && <section className="portfolio-review-screen full-field" aria-labelledby="charge-review-title"><header><p className="eyebrow">Validação dos dados</p><h3 id="charge-review-title">Confira a cobrança antes de incluir</h3><p>Revise as informações e volte a qualquer etapa para corrigir o que for necessário.</p></header><div className="portfolio-review-grid"><div><div><span>Contrato e competência</span><strong>{selectedChargeContract ? `${selectedChargeContract.id} · ${selectedChargeContract.tenant}` : "Contrato não selecionado"}</strong><small>Competência {chargeCompetenceLabel || "—"}</small><small>{chargeInclusionType} · {chargeReviewValue(chargeReview.chargePaymentMethod)}</small>{chargeInclusionType !== "Normal" && <small>Motivo: {chargeReviewValue(chargeReview.chargeNotes, "Não informado")}</small>}</div><button type="button" className="portfolio-review-edit" onClick={() => setChargeStep(1)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Composição</span><strong>{brl.format(chargeReviewTotal)}</strong><small>{chargeItems.length} {chargeItems.length === 1 ? "item" : "itens"}</small>{chargeItems.map((item, index) => <small key={index}>{item.name || "Item sem descrição"} · {brl.format(Number.isFinite(item.amount) ? item.amount : 0)} · vence {item.due || "—"}</small>)}</div><button type="button" className="portfolio-review-edit" onClick={() => setChargeStep(2)}><PencilLine aria-hidden="true" />Editar</button></div></div></section>}
     </>}
-  </div></div>{isWizard ? <footer className="entity-form-footer portfolio-wizard-footer"><button type="button" className="secondary-button button-with-icon" onClick={wizardStep === 1 ? requestClose : () => setWizardStep((step) => Math.max(1, step - 1))} disabled={saving}>{wizardStep === 1 ? "Cancelar" : <><ArrowRight aria-hidden="true" style={{ transform: "rotate(180deg)" }} />Voltar</>}</button><button className="primary-button button-with-icon" disabled={saving || (kind === "charge" && wizardStep === wizardFinalStep && Boolean(chargeBusinessError))} aria-busy={saving} title={kind === "charge" && wizardStep === wizardFinalStep && chargeBusinessError ? chargeBusinessError : undefined}>{saving ? <><span className="spinner button-spinner" aria-hidden="true" />Salvando…</> : wizardStep === wizardFinalStep ? <><CircleCheck aria-hidden="true" />{config[2]}</> : <>Continuar<ArrowRight aria-hidden="true" /></>}</button></footer> : <ModalFooter onClose={requestClose} action={config[2]} pending={saving} />}</form>
+  </div></div>{isWizard ? <footer className="entity-form-footer portfolio-wizard-footer">{structureLayout && <div className="structure-form-validation-note"><i aria-hidden="true" /><span>Validação por etapa, sem alterar as regras atuais.</span></div>}<button type="button" className="secondary-button button-with-icon" onClick={wizardStep === 1 ? requestClose : () => setWizardStep((step) => Math.max(1, step - 1))} disabled={saving}>{wizardStep === 1 ? "Cancelar" : <><ArrowRight aria-hidden="true" style={{ transform: "rotate(180deg)" }} />Voltar</>}</button><button className="primary-button button-with-icon" disabled={saving || (kind === "charge" && wizardStep === wizardFinalStep && Boolean(chargeBusinessError))} aria-busy={saving} title={kind === "charge" && wizardStep === wizardFinalStep && chargeBusinessError ? chargeBusinessError : undefined}>{saving ? <><span className="spinner button-spinner" aria-hidden="true" />Salvando…</> : wizardStep === wizardFinalStep ? <><CircleCheck aria-hidden="true" />{config[2]}</> : <>Continuar<ArrowRight aria-hidden="true" /></>}</button></footer> : <ModalFooter onClose={requestClose} action={config[2]} pending={saving} />}</form>
     {confirmPrompt && <ConfirmDialog title={confirmPrompt.title} message={confirmPrompt.message} confirmLabel={confirmPrompt.confirmLabel} cancelLabel={confirmPrompt.cancelLabel ?? "Cancelar"} tone={confirmPrompt.tone ?? "default"} onConfirm={() => { confirmPrompt.onConfirm(); setConfirmPrompt(null); }} onCancel={() => setConfirmPrompt(null)} />}
     {discardDialog}
   </div>;

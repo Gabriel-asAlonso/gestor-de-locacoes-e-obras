@@ -1,13 +1,15 @@
 import { Hono } from 'hono';
+import { z } from 'zod';
 import type { AppEnv } from '../common/types.ts';
-import { created, ok } from '../common/http.ts';
-import { NotFoundError } from '../common/errors.ts';
+import { created, noContent, ok } from '../common/http.ts';
+import { NotFoundError, ValidationError } from '../common/errors.ts';
 import { readJson, readParams, readQuery } from '../common/validation.ts';
 import { requireAuth } from '../auth/auth.middleware.ts';
 import { requirePermission } from '../permissions/authorize.middleware.ts';
 import { PERMISSIONS } from '../permissions/permissions.ts';
 import { tenantCreateSchema, tenantIdSchema, tenantListQuerySchema, tenantPatchSchema } from './dto.ts';
 import { createTenant, findTenant, listTenants, updateTenant } from './tenants.service.ts';
+import { addLinkedDocument, listLinkedDocuments, retireLinkedDocument } from '../documents/documents.service.ts';
 
 export const tenantsRoutes = new Hono<AppEnv>();
 tenantsRoutes.use('*', requireAuth);
@@ -15,3 +17,6 @@ tenantsRoutes.get('/', requirePermission(PERMISSIONS.LOCATARIOS_LER), async (c) 
 tenantsRoutes.get('/:id', requirePermission(PERMISSIONS.LOCATARIOS_LER), async (c) => { const row = await findTenant(readParams(c, tenantIdSchema).id); if (!row) throw new NotFoundError('Locatário não encontrado.'); return ok(c, row); });
 tenantsRoutes.post('/', requirePermission(PERMISSIONS.LOCATARIOS_CRIAR), async (c) => created(c, await createTenant(await readJson(c, tenantCreateSchema), { actorId: c.get('user').id })));
 tenantsRoutes.patch('/:id', requirePermission(PERMISSIONS.LOCATARIOS_EDITAR), async (c) => ok(c, await updateTenant(readParams(c, tenantIdSchema).id, await readJson(c, tenantPatchSchema), { actorId: c.get('user').id })));
+tenantsRoutes.get('/:id/documentos', requirePermission(PERMISSIONS.LOCATARIOS_LER), async (c) => c.json(await listLinkedDocuments({ kind: 'locatario', id: readParams(c, tenantIdSchema).id })));
+tenantsRoutes.post('/:id/documentos', requirePermission(PERMISSIONS.LOCATARIOS_EDITAR), async (c) => { const { id } = readParams(c, tenantIdSchema); const body = await c.req.parseBody(); if (!(body.arquivo instanceof File)) throw new ValidationError('Informe um arquivo válido.'); return created(c, await addLinkedDocument({ kind: 'locatario', id }, body.arquivo, { actorId: c.get('user').id })); });
+tenantsRoutes.delete('/:id/documentos/:documentId', requirePermission(PERMISSIONS.LOCATARIOS_EDITAR), async (c) => { const params = readParams(c, z.object({ id: z.string().uuid(), documentId: z.string().uuid() }).strict()); await retireLinkedDocument({ kind: 'locatario', id: params.id }, params.documentId, { actorId: c.get('user').id }); return noContent(c); });
