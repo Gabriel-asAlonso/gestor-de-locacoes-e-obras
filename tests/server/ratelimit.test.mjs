@@ -40,3 +40,27 @@ test('/auth/login limita tentativas abusivas com 429', async () => {
   assert.deepEqual(statuses.slice(0, 3), [401, 401, 401]);
   assert.equal(statuses[3], 429);
 });
+
+test('limite é por rota: renovar sessão não consome as tentativas de login', async () => {
+  const statuses = [];
+  for (let i = 0; i < 3; i += 1) {
+    const res = await app.request('/api/auth/refresh', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ refreshToken: 'token-invalido' }),
+    });
+    statuses.push(res.status);
+  }
+  assert.ok(statuses.every((status) => status !== 429));
+});
+
+test('atrás do proxy local, o IP do cliente vem do X-Real-IP; sem TRUST_PROXY o cabeçalho é ignorado', async () => {
+  const { resolveClientIp } = await import('../../server/common/security.ts');
+  const headers = (values) => (name) => values[name];
+  const viaNginx = headers({ 'x-real-ip': '203.0.113.7', 'x-forwarded-for': '10.0.0.1, 203.0.113.7' });
+  assert.equal(resolveClientIp('127.0.0.1', viaNginx, true), '203.0.113.7');
+  assert.equal(resolveClientIp('::ffff:127.0.0.1', headers({ 'x-forwarded-for': '10.0.0.1, 198.51.100.2' }), true), '198.51.100.2');
+  assert.equal(resolveClientIp('127.0.0.1', viaNginx, false), '127.0.0.1');
+  // A direct, non-proxy connection never gets to choose its own key.
+  assert.equal(resolveClientIp('198.51.100.9', viaNginx, true), '198.51.100.9');
+});

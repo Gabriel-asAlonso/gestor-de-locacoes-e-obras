@@ -1,0 +1,28 @@
+# Interface (vinext start, build de produção em dist/). Escuta só em 127.0.0.1:3000.
+# Instalar em /etc/systemd/system/locacoes-web.service
+[Unit]
+Description=Locacoes e Recebiveis - Interface
+After=network.target
+
+[Service]
+Type=simple
+User=locacoes
+Group=locacoes
+WorkingDirectory=/opt/locacoes/app
+Environment=NODE_ENV=production
+ExecStart=/opt/locacoes/app/node_modules/.bin/vinext start --port 3000 --hostname 127.0.0.1
+Restart=on-failure
+RestartSec=5
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

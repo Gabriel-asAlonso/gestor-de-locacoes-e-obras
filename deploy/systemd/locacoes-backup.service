@@ -1,0 +1,18 @@
+# Backup do banco e dos uploads (disparado pelo locacoes-backup.timer).
+# Instalar em /etc/systemd/system/locacoes-backup.service
+[Unit]
+Description=Locacoes e Recebiveis - Backup diario
+
+[Service]
+Type=oneshot
+User=locacoes
+Group=locacoes
+WorkingDirectory=/opt/locacoes/app
+ExecStart=/usr/bin/node --env-file=/etc/locacoes/locacoes.env scripts/backup.mjs
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# O banco fica em WAL: até a leitura precisa acessar o arquivo -shm ao lado dele.
+ReadWritePaths=/var/backups/locacoes /var/lib/locacoes
+UMask=0077

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, like, or } from 'drizzle-orm';
+import { and, desc, eq, like, or } from 'drizzle-orm';
 import { carteiras, imoveis, obras, profissionais, unidades } from '../../db/schema.ts';
 import { nextCode } from '../common/codes.ts';
 import { rethrowConflict } from '../common/database-errors.ts';

@@ -2,7 +2,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import { despesas, fornecedores, obra_contratacoes, obras } from '../../db/schema.ts';
 import { nextCode } from '../common/codes.ts';
 import { rethrowConflict } from '../common/database-errors.ts';
-import { BusinessRuleError, NotFoundError } from '../common/errors.ts';
+import { NotFoundError } from '../common/errors.ts';
 import { withRead, withTransaction, type ReadDb, type WriteContext } from '../database/connection.ts';
 import { money, today } from '../charges/derive.ts';
 import { loadPaymentStates, registerPayment, reversePayment, type ExpenseRow } from '../expenses/expenses.service.ts';

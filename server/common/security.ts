@@ -52,13 +52,18 @@ interface Bucket {
   resetAt: number;
 }
 const buckets = new Map<string, Bucket>();
+const BUCKET_SWEEP_THRESHOLD = 10_000;
 
-/** Fixed-window, in-memory rate limiter keyed by client IP (foundation level). */
+/** Fixed-window, in-memory rate limiter keyed by route + client IP (foundation level). */
 export function authRateLimit(): MiddlewareHandler<AppEnv> {
-  const { AUTH_RATE_LIMIT_MAX: max, AUTH_RATE_LIMIT_WINDOW_MS: windowMs } = loadConfig();
+  const { AUTH_RATE_LIMIT_MAX: max, AUTH_RATE_LIMIT_WINDOW_MS: windowMs, TRUST_PROXY: trustProxy } = loadConfig();
   return async (c, next) => {
-    const key = clientIp(c);
+    // Per route, so routine token refreshes never consume the login attempts of the same IP.
+    const key = `${c.req.path}|${clientIp(c, trustProxy)}`;
     const now = Date.now();
+    if (buckets.size > BUCKET_SWEEP_THRESHOLD) {
+      for (const [entry, value] of buckets) if (value.resetAt <= now) buckets.delete(entry);
+    }
     let bucket = buckets.get(key);
     if (!bucket || bucket.resetAt <= now) {
       bucket = { count: 0, resetAt: now + windowMs };
@@ -76,14 +81,31 @@ export function authRateLimit(): MiddlewareHandler<AppEnv> {
   };
 }
 
-function clientIp(c: Parameters<MiddlewareHandler>[0]): string {
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
+/**
+ * Client IP for throttling. The socket address wins, except when TRUST_PROXY is on and the
+ * request came from a local reverse proxy (Nginx): then the proxy-set X-Real-IP, or the
+ * last X-Forwarded-For hop, identifies the client. Without that, every user behind the
+ * proxy would share a single bucket.
+ */
+export function resolveClientIp(
+  remoteAddress: string | undefined,
+  header: (name: string) => string | undefined,
+  trustProxy: boolean,
+): string {
+  const fromProxy = () => header('x-real-ip')?.trim() || header('x-forwarded-for')?.split(',').at(-1)?.trim() || undefined;
+  if (remoteAddress) return trustProxy && LOOPBACK.has(remoteAddress) ? fromProxy() ?? remoteAddress : remoteAddress;
+  // conninfo not available (e.g. non-node adapter) — fall back to headers
+  return header('x-forwarded-for')?.split(',')[0]?.trim() || header('x-real-ip') || 'unknown';
+}
+
+function clientIp(c: Parameters<MiddlewareHandler>[0], trustProxy: boolean): string {
+  let address: string | undefined;
   try {
-    const address = getConnInfo(c).remote.address;
-    if (address) return address;
+    address = getConnInfo(c).remote.address;
   } catch {
-    // conninfo not available (e.g. non-node adapter) — fall back to headers
+    address = undefined;
   }
-  const forwarded = c.req.header('x-forwarded-for');
-  if (forwarded) return forwarded.split(',')[0]!.trim();
-  return c.req.header('x-real-ip') ?? 'unknown';
+  return resolveClientIp(address, (name) => c.req.header(name), trustProxy);
 }

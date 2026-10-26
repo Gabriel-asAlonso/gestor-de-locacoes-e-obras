@@ -1,3 +1,7 @@
+# Scripts e configurações do servidor Linux mantêm LF mesmo em checkout/pacote no Windows.
+*.sh text eol=lf
+/deploy/** text eol=lf
+
 # Arquivos internos e específicos da estação nunca entram em pacotes gerados
 # com `git archive`. Arquivos ignorados pelo Git (.env, .data e dados da
 # migração) já ficam naturalmente fora do arquivo.

@@ -4,7 +4,7 @@
  * computed here from the immutable movements, never stored. Shared by the cobranças,
  * recebimentos and negociações services so all three agree on the same truth.
  */
-import { eq, inArray, isNull } from 'drizzle-orm';
+import { inArray } from 'drizzle-orm';
 import { cobranca_itens, negociacao_parcelas, negociacoes, recebimento_alocacoes, recebimentos } from '../../db/schema.ts';
 import { fromHundredths, toHundredths } from '../../db/fixed-point.ts';
 import type { ReadDb, WriteDb } from '../database/connection.ts';

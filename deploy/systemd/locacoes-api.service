@@ -1,0 +1,32 @@
+# API Hono + SQLite. Escuta só em 127.0.0.1:3001; o Nginx é a única porta pública.
+# Instalar em /etc/systemd/system/locacoes-api.service
+[Unit]
+Description=Locacoes e Recebiveis - API
+After=network.target
+
+[Service]
+Type=simple
+User=locacoes
+Group=locacoes
+WorkingDirectory=/opt/locacoes/app
+EnvironmentFile=/etc/locacoes/locacoes.env
+ExecStart=/usr/bin/node server/index.ts
+Restart=on-failure
+RestartSec=5
+# Logs em JSON vão para o journald: journalctl -u locacoes-api
+
+# Endurecimento: a API só escreve no banco e nos uploads.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/locacoes
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

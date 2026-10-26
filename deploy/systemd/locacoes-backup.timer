@@ -1,0 +1,12 @@
+# Instalar em /etc/systemd/system/locacoes-backup.timer e ativar com:
+#   systemctl enable --now locacoes-backup.timer
+[Unit]
+Description=Locacoes e Recebiveis - Agenda do backup diario
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
