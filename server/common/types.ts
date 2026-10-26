@@ -9,6 +9,7 @@ export interface AuthTokenPayload {
   jti: string;
   sid: string; // Stable session identity across refresh rotation.
   sessionExp: number; // Absolute session deadline; refresh cannot extend it.
+  cred: string; // Fingerprint of the password hash: any password change ends every session.
   iat: number;
   exp: number;
 }
@@ -22,6 +23,8 @@ export interface AuthenticatedUser {
   status: DomainCode<'usuarioStatus'>;
   ativo: boolean;
   autorizacaoVersao: number;
+  /** Provisional password: the account must set a personal one before using the system. */
+  trocaSenhaObrigatoria: boolean;
 }
 
 export interface AppVariables {

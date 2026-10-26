@@ -71,3 +71,17 @@ export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
 /** Every declared permission (used to expand the Master wildcard for session responses). */
 export const ALL_PERMISSIONS: readonly string[] = Object.values(PERMISSIONS);
 export const ALL_PERMISSION_SET: ReadonlySet<string> = new Set(ALL_PERMISSIONS);
+
+/**
+ * Gestão de contas é estrutural: vem do papel (Master ou Gestor) e nunca de uma
+ * concessão individual, para que um usuário comum jamais alcance a tela de usuários.
+ */
+export const USER_MANAGEMENT_PERMISSIONS: readonly string[] = [
+  PERMISSIONS.USUARIOS_LER, PERMISSIONS.USUARIOS_CRIAR, PERMISSIONS.USUARIOS_EDITAR,
+  PERMISSIONS.USUARIOS_APROVAR, PERMISSIONS.USUARIOS_REJEITAR, PERMISSIONS.USUARIOS_ATIVAR,
+  PERMISSIONS.USUARIOS_INATIVAR, PERMISSIONS.PERMISSOES_LER, PERMISSIONS.PERMISSOES_EDITAR,
+];
+const USER_MANAGEMENT_SET = new Set(USER_MANAGEMENT_PERMISSIONS);
+/** Permissões que podem ser concedidas a um usuário ou gestor em usuario_permissoes. */
+export const DELEGABLE_PERMISSIONS: readonly string[] = ALL_PERMISSIONS.filter(code => !USER_MANAGEMENT_SET.has(code));
+export const DELEGABLE_PERMISSION_SET: ReadonlySet<string> = new Set(DELEGABLE_PERMISSIONS);

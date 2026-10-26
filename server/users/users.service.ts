@@ -16,7 +16,7 @@ export interface CreateUserInput {
   nome: string;
   email: string;
   senha: string;
-  papelCodigo?: 'master' | 'usuario';
+  papelCodigo?: DomainCode<'papelUsuario'>;
   /** Legacy bootstrap input; `administrador` is mapped to the Master role. */
   perfilCodigo?: string | null;
   status?: DomainCode<'usuarioStatus'>;
@@ -38,11 +38,21 @@ export async function findUserById(id: string): Promise<UsuarioRow | null> {
   return rows[0] ?? null;
 }
 
-export async function listUsers(status?: DomainCode<'usuarioStatus'>): Promise<UsuarioRow[]> {
-  return withRead((db) => {
-    const query = db.select().from(usuarios);
-    return (status ? query.where(eq(usuarios.status, status)) : query).orderBy(usuarios.created_at);
+/** Personal password chosen by the account owner: clears the provisional flag. */
+export async function setPersonalPassword(id: string, senha: string): Promise<UsuarioRow> {
+  const senha_hash = await hashPassword(senha);
+  return withTransaction({ actorId: id, reason: 'Cadastro de senha pessoal', category: 'audit', module: 'usuarios' }, async (db, audit) => {
+    const rows = await db.update(usuarios).set({
+      senha_hash, troca_senha_obrigatoria: false,
+      autorizacao_versao: sql`${usuarios.autorizacao_versao} + 1`, updated_at: audit.updated_at, updated_by: audit.updated_by,
+    }).where(eq(usuarios.id, id)).returning();
+    return rows[0]!;
   });
+}
+
+export async function masterExists(): Promise<boolean> {
+  const rows = await withRead((db) => db.select({ id: usuarios.id }).from(usuarios).where(eq(usuarios.papel_codigo, 'master')).limit(1));
+  return rows.length > 0;
 }
 
 /**
@@ -56,6 +66,7 @@ export async function createUser(input: CreateUserInput, context: WriteContext):
   if (input.ativo !== undefined && input.ativo !== ativo) {
     throw new Error('Status e indicador de atividade do usuário são incompatíveis.');
   }
+  if (papelCodigo === 'master' && await masterExists()) throw masterConflict();
   const senha_hash = await hashPassword(input.senha);
   try {
     const rows = await withTransaction(context, async (db, audit) =>
@@ -76,25 +87,29 @@ export async function createUser(input: CreateUserInput, context: WriteContext):
     );
     return rows[0]!;
   } catch (err) {
-    if (isUniqueViolation(err)) {
-      throw new ConflictError('Já existe um usuário com este e-mail.', [
-        { field: 'email', rule: 'unico', message: 'E-mail já cadastrado.' },
-      ]);
-    }
-    throw err;
+    throw translateUserConflict(err);
   }
 }
 
-/**
- * The only user-controlled unique key on `usuarios` is the normalised e-mail.
- * Drizzle wraps the driver error, so walk the `cause` chain to find the SQLite message.
- */
-function isUniqueViolation(err: unknown): boolean {
+const masterConflict = () => new ConflictError('Já existe uma conta Master. Ela é única no sistema.');
+
+/** Maps the unique indexes of `usuarios` (e-mail, single Master) to business conflicts. */
+export function translateUserConflict(err: unknown): unknown {
+  const message = uniqueViolationMessage(err);
+  if (message === null) return err;
+  if (/papel_codigo|usuarios_master_unico/i.test(message)) return masterConflict();
+  return new ConflictError('Já existe um usuário com este e-mail.', [
+    { field: 'email', rule: 'unico', message: 'E-mail já cadastrado.' },
+  ]);
+}
+
+/** Drizzle wraps the driver error, so walk the `cause` chain to find the SQLite message. */
+function uniqueViolationMessage(err: unknown): string | null {
   let current: unknown = err;
   for (let depth = 0; depth < 6 && current; depth += 1) {
     const message = current instanceof Error ? current.message : String(current);
-    if (/unique constraint failed/i.test(message)) return true;
+    if (/unique constraint failed/i.test(message)) return message;
     current = current instanceof Error ? (current as { cause?: unknown }).cause : undefined;
   }
-  return false;
+  return null;
 }

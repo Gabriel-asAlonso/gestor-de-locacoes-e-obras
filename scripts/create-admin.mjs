@@ -1,6 +1,7 @@
 /**
- * Creates the initial administrador from environment variables — never a hard-coded
- * password. Idempotent: if the e-mail already exists, nothing changes.
+ * Creates the single Master account from environment variables — never a hard-coded
+ * password. Idempotent: if the e-mail already exists, nothing changes; if another
+ * Master already exists, it refuses (the Master account is unique).
  *
  * Usage (see .env.example):
  *   ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD='strong-secret' ADMIN_NAME='Nome' npm run db:create-admin
@@ -8,7 +9,7 @@
  * Reuses the centralised password hashing and the audited db/ write path (system
  * bootstrap context, so created_by is NULL as the model allows).
  */
-import { createUser, findUserByEmail } from '../server/users/users.service.ts';
+import { createUser, findUserByEmail, masterExists } from '../server/users/users.service.ts';
 
 const email = process.env.ADMIN_EMAIL?.trim();
 const senha = process.env.ADMIN_PASSWORD;
@@ -26,6 +27,9 @@ if (!email || !senha) {
     const existing = await findUserByEmail(email);
     if (existing) {
       console.log(`Usuário já existe: ${email} (nenhuma alteração).`);
+    } else if (await masterExists()) {
+      console.error('Já existe uma conta Master; ela é única e não pode ser duplicada.');
+      process.exitCode = 1;
     } else {
       const row = await createUser(
         { nome, email, senha, papelCodigo: 'master', status: 'ativo' },

@@ -36,6 +36,8 @@ Front React servido por vinext (Next sobre Vite/Cloudflare Worker) + API Hono co
 ## Pontos de atenção
 - **Proibido:** `git push sites` (publica no ChatGPT Sites), `npm run db:migrate`, `db:seed`, `db:rollback`, `db:create-admin`, `db:import` (atingem o SQLite da aplicação em `.data/`).
 - Migração de dados do cliente: ver `migracao/README.md`. `migracao/dados/` (lote com dados pessoais) é local e ignorado pelo git; nunca versionar. Pendências vão para a tabela `migracao_pendencias` (tela Administração → Migrações).
+- Níveis de acesso (`server/roles/roles.ts`): **master** (conta única, índice `usuarios_master_unico`), **gestor** (criado só pelo Master; gerencia apenas usuários com `created_by` = ele) e **usuario**. `usuarios:*`/`permissoes:*` vêm do nível, nunca de concessão (`DELEGABLE_PERMISSIONS`); solicitações públicas de cadastro ficam só com o Master; fora do escopo do gestor a API responde 404.
+- Senha provisória: contas criadas ou redefinidas por Master/Gestor ficam com `troca_senha_obrigatoria=1`; `requireAuth` devolve 403 `TROCA_SENHA_OBRIGATORIA` em tudo, exceto rotas com `requireSession` (`/auth/me`, `/auth/logout`, `/auth/password`). Tokens levam `cred` (impressão do hash da senha): trocar a senha encerra todas as sessões, inclusive refresh.
 - Ocupação de unidade é o campo manual `ocupada_informada` (decisão D03 em aberto); contratos não o atualizam.
 - Testes criam banco e env próprios em temp (`tests/server/setup.mjs`); nunca aponte testes para `.data/`.
 - Nunca ler nem versionar `.env`; `.data/` (banco e uploads) é local e ignorado.

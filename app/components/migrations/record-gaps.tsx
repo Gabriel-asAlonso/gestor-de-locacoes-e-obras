@@ -32,6 +32,13 @@ export function useRecordGaps(entidade: RecordGapEntity, id: string | undefined)
   return id ? byRecord.get(recordKey(entidade, id)) : undefined;
 }
 
+/** Puts records with missing data at the top of a list, keeping the original order inside each group. */
+export function useIncompleteFirst<T extends { databaseId?: string }>(entidade: RecordGapEntity, rows: T[]) {
+  const { byRecord } = useContext(RecordGapsContext);
+  const isIncomplete = (row: T) => Boolean(row.databaseId && byRecord.has(recordKey(entidade, row.databaseId)));
+  return [...rows.filter(isIncomplete), ...rows.filter((row) => !isIncomplete(row))];
+}
+
 /** Small pill for lists and cards: tells the record still has missing data. */
 export function MissingDataBadge({ entidade, id }: { entidade: RecordGapEntity; id: string | undefined }) {
   const gaps = useRecordGaps(entidade, id);
