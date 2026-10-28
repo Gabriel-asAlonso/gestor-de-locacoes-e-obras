@@ -42,13 +42,22 @@ echo '/swapfile none swap sw 0 0' >> /etc/fstab
 #   sshd -T | grep '^port'
 # Liberar a porta errada tranca o acesso ao servidor.
 ufw allow 22022/tcp && ufw allow 'Nginx Full' && ufw --force enable
+# A imagem da HostGator vem com o serviço desativado no boot: sem isto o firewall
+# some no primeiro reinício.
+systemctl enable ufw
 
 # Bloqueio de força bruta no SSH (mesma porta)
 printf '[sshd]\nenabled = true\nport = 22022\nmaxretry = 5\nbantime = 1h\n' > /etc/fail2ban/jail.d/sshd.local
 systemctl restart fail2ban
 
-# Atualizações de segurança automáticas
+# Atualizações de segurança automáticas, com reinício às 04:30 quando o kernel exigir
 dpkg-reconfigure -plow unattended-upgrades
+printf 'Unattended-Upgrade::Automatic-Reboot "true";\nUnattended-Upgrade::Automatic-Reboot-Time "04:30";\n' > /etc/apt/apt.conf.d/52reinicio-automatico
+
+# Logs do sistema limitados a 500 MB
+mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nSystemMaxUse=500M\nMaxRetentionSec=90day\n' > /etc/systemd/journald.conf.d/limite.conf
+systemctl restart systemd-journald
 ```
 
 Recomendado: entrar por chave SSH e desativar login por senha (`PasswordAuthentication no` em
@@ -99,7 +108,7 @@ sudo -u locacoes ADMIN_EMAIL=... ADMIN_PASSWORD='...' ADMIN_NAME='...' \
   node --env-file=/etc/locacoes/locacoes.env scripts/create-admin.mjs
 ```
 
-## 4. Serviços e Nginx
+## 4. Serviços
 
 Com o ZIP da versão no servidor (gerado por `npm run release:package`, ver `RELEASE-CHECKLIST.md`),
 extraia só a pasta `deploy/` para instalar os arquivos de sistema:
@@ -109,10 +118,6 @@ unzip -q /root/locacoes-recebiveis-modulo-1-*.zip 'locacoes-recebiveis-modulo-1/
 D=/root/pacote/locacoes-recebiveis-modulo-1/deploy
 cp $D/systemd/*.service $D/systemd/*.timer /etc/systemd/system/
 cp $D/nginx/locacoes-proxy.conf /etc/nginx/snippets/
-cp $D/nginx/locacoes.conf /etc/nginx/sites-available/locacoes
-sed -i 's/SEU_DOMINIO/locacoes.suaempresa.com.br/' /etc/nginx/sites-available/locacoes
-ln -s /etc/nginx/sites-available/locacoes /etc/nginx/sites-enabled/
-rm -f /etc/nginx/sites-enabled/default
 systemctl daemon-reload
 systemctl enable locacoes-api locacoes-web
 ```
@@ -121,7 +126,6 @@ systemctl enable locacoes-api locacoes-web
 
 ```bash
 bash $D/atualizar.sh /root/locacoes-recebiveis-modulo-1-0.1.0-<commit>.zip
-nginx -t && systemctl reload nginx
 ```
 
 O script faz backup (se já houver banco), `npm ci`, build, aplica migrations, ativa a versão e
@@ -129,15 +133,35 @@ confere `/health` e a interface. Se o `npm ci` recusar scripts de instalação (
 `install-scripts` do npm 11), aprove os pacotes listados com `npm install-scripts approve <pacote>`
 e rode o script de novo com um novo ZIP ou após apagar a pasta da versão em `releases/`.
 
-## 6. HTTPS
+## 6. Domínio, HTTPS e Nginx
 
-Com o domínio já apontando para o IP da VPS (registro DNS tipo A):
+No painel do domínio (Registro.br: **DNS → Configurar endereçamento**), aponte o domínio e o
+`www` para o IP da VPS (registros tipo A) e espere propagar:
 
 ```bash
-certbot --nginx -d SEU_DOMINIO --redirect
+getent hosts SEU_DOMINIO www.SEU_DOMINIO     # os dois devem mostrar o IP da VPS
 ```
 
-A renovação é automática (`systemctl list-timers | grep certbot`).
+Emita o certificado enquanto o site padrão do Nginx ainda está ativo (o modelo do sistema já
+aponta para os arquivos do certificado, então ele precisa existir antes):
+
+```bash
+certbot certonly --nginx -d SEU_DOMINIO -d www.SEU_DOMINIO --agree-tos --register-unsafely-without-email
+```
+
+Depois instale o site, que redireciona HTTP, `www` e o IP para `https://SEU_DOMINIO`:
+
+```bash
+sed 's/SEU_DOMINIO/exemplo.com.br/g' $D/nginx/locacoes.conf > /etc/nginx/sites-available/locacoes
+ln -sfn /etc/nginx/sites-available/locacoes /etc/nginx/sites-enabled/locacoes
+rm -f /etc/nginx/sites-enabled/default
+nginx -t && systemctl reload nginx
+sed -i 's#^CORS_ORIGINS=.*#CORS_ORIGINS=https://exemplo.com.br#' /etc/locacoes/locacoes.env
+systemctl restart locacoes-api
+certbot renew --dry-run          # confirma que a renovação automática funciona
+```
+
+O certificado vale 90 dias e o `certbot.timer` renova sozinho (`systemctl list-timers | grep certbot`).
 
 ## 7. Backup diário
 
