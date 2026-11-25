@@ -215,6 +215,10 @@ export type ChargeRecord = {
   databaseId: string; id: string; contract: string; portfolio: string; property: string; units: string[]; tenant: string;
   competence: string; status: ChargeStatus; items: ChargeItemRecord[]; inclusionType?: string; paymentMethod?: string; notes?: string;
   receivedAmount?: number; operationalBalance?: number;
+  cashFlow?: {
+    receipts: Array<{ id: string; date: string; amount: number }>;
+    dues: Array<{ id: string; date: string; amount: number }>;
+  };
   // Parcelas em aberto do acordo vigente (para alocar recebimentos quando negociada).
   openParcels?: Array<{ databaseId: string; numero: number; balance: number }>;
 };
@@ -249,6 +253,18 @@ export const mapCharge = (row: ChargeDto): ChargeRecord => ({
   })),
   paymentMethod: row.formaPagamentoPrevista ? PAYMENT_ENUM_LABELS[row.formaPagamentoPrevista] : undefined,
   notes: row.observacoes ?? undefined, receivedAmount: Number(row.recebido), operationalBalance: Number(row.saldoOperacional),
+  cashFlow: {
+    // Cancelled receipts and their reversal rows never become cash twice.
+    receipts: row.recebimentos.filter((receipt) => !receipt.estornoDeId
+      && !row.recebimentos.some((reversal) => reversal.estornoDeId === receipt.id))
+      .map((receipt) => ({ id: receipt.id, date: receipt.dataCredito ?? receipt.dataRecebimento, amount: Number(receipt.valorRecebido) })),
+    // The active agreement replaces the original due dates, including its down payment.
+    dues: row.negociacaoVigente
+      ? row.negociacaoVigente.parcelas.filter((parcel) => Number(parcel.saldo) > 0)
+        .map((parcel) => ({ id: parcel.id, date: parcel.vencimento, amount: Number(parcel.saldo) }))
+      : row.itens.filter((item) => Number(item.saldo) > 0)
+        .map((item) => ({ id: item.id, date: item.vencimento, amount: Number(item.saldo) })),
+  },
   openParcels: row.negociacaoVigente
     ? row.negociacaoVigente.parcelas.filter((parcela) => Number(parcela.saldo) > 0)
       .sort((a, b) => a.numero - b.numero).map((parcela) => ({ databaseId: parcela.id, numero: parcela.numero, balance: Number(parcela.saldo) }))
@@ -396,7 +412,7 @@ function tenantPayload(data: FormData, agencies: AgencyRecord[], current?: Tenan
 // Status/saldo/pago/dataPagamento vêm derivados do servidor; o front resolve fornecedor
 // (buscar-ou-criar por nome) e categoria (rótulo → id) antes de emitir. Ver §4.12–4.14.
 // ————————————————————————————————————————————————————————————————
-type SupplierDto = { id: string; nome: string; ativo: boolean };
+type SupplierDto = { id: string; nome: string; telefone: string | null; ativo: boolean };
 type CategoryDto = { id: string; codigo: string; nome: string; ativo: boolean };
 type PaymentDto = { id: string; dataPagamento: string; valor: string; formaPagamento: string | null; contaFinanceiraId: string | null; observacoes: string | null; estornoDeId: string | null; motivoEstorno: string | null };
 type ExpenseDto = {
@@ -408,26 +424,29 @@ type ExpenseDto = {
   pago: string; saldo: string; statusDerivado: string; dataPagamento: string | null; pagamentos: PaymentDto[];
 };
 
-export type SupplierRecord = { databaseId: string; name: string };
+export type SupplierRecord = { databaseId: string; name: string; phone?: string };
 export type CategoryRecord = { databaseId: string; codigo: string; name: string };
 export type ExpenseStatusLabel = 'Pendente' | 'Pago' | 'Vencido';
 export type ExpenseRecord = {
-  databaseId: string; id: string; supplier: string; description: string; category: string; amount: number; balance: number;
+  databaseId: string; id: string; supplierLocked?: boolean; supplierId: string; supplier: string; description: string; category: string; amount: number; balance: number;
   dueDate: string; dueIso: string; paidDate: string | null; status: ExpenseStatusLabel;
   paymentMethod?: string; financialAccount?: string; notes?: string;
   // ids das baixas efetivas (não estornadas) — para reabrir/estornar.
   openPaymentIds?: string[];
+  payments?: Array<{ id: string; dateIso: string; amount: number }>;
+  paymentHistory?: Array<{ id: string; dateIso: string; amount: number; method?: string; note?: string; isReversal?: boolean; reversalOfId?: string; reversedById?: string; reversalReason?: string }>;
   allocationType?: string; allocationId?: string; competence?: string; issueDate?: string; documentType?: string;
   documentNumber?: string; plannedDate?: string; entryType?: string; recurrence?: string; attachmentName?: string;
 };
 
-export const mapSupplier = (row: SupplierDto): SupplierRecord => ({ databaseId: row.id, name: row.nome });
+export const mapSupplier = (row: SupplierDto): SupplierRecord => ({ databaseId: row.id, name: row.nome, phone: row.telefone ?? undefined });
 export const mapCategory = (row: CategoryDto): CategoryRecord => ({ databaseId: row.id, codigo: row.codigo, name: row.nome });
 export const mapExpense = (row: ExpenseDto): ExpenseRecord => {
   const reversed = new Set(row.pagamentos.filter((payment) => payment.estornoDeId).map((payment) => payment.estornoDeId));
+  const reversalByPayment = new Map(row.pagamentos.filter((payment) => payment.estornoDeId).map((payment) => [payment.estornoDeId!, payment]));
   const openPaymentIds = row.pagamentos.filter((payment) => !payment.estornoDeId && !reversed.has(payment.id)).map((payment) => payment.id);
   return {
-    databaseId: row.id, id: row.codigo, supplier: row.fornecedorNome, description: row.descricao, category: row.categoriaNome ?? 'Outros',
+    databaseId: row.id, id: row.codigo, supplierLocked: row.pagamentos.length > 0, supplierId: row.fornecedorId, supplier: row.fornecedorNome, description: row.descricao, category: row.categoriaNome ?? 'Outros',
     amount: Number(row.valor), balance: Number(row.saldo), dueDate: fmtContractDate(row.vencimento), dueIso: row.vencimento,
     paidDate: row.dataPagamento ? fmtContractDate(row.dataPagamento) : null, status: row.statusDerivado as ExpenseStatusLabel,
     paymentMethod: row.formaPagamentoPrevista ? PAYMENT_ENUM_LABELS[row.formaPagamentoPrevista] : undefined,
@@ -437,6 +456,10 @@ export const mapExpense = (row: ExpenseDto): ExpenseRecord => {
     issueDate: row.dataEmissao ?? undefined, documentType: row.tipoDocumento ?? undefined,
     documentNumber: row.numeroDocumento ?? undefined, entryType: row.tipoLancamento ?? undefined,
     recurrence: row.recorrencia ?? undefined, attachmentName: row.anexoNome ?? undefined,
+    payments: row.pagamentos.filter((payment) => !payment.estornoDeId && !reversed.has(payment.id)).map((payment) => ({ id: payment.id, dateIso: payment.dataPagamento, amount: Number(payment.valor) })),
+    paymentHistory: row.pagamentos.map((payment) => payment.estornoDeId
+      ? { id: payment.id, dateIso: payment.dataPagamento, amount: Number(payment.valor), isReversal: true, reversalOfId: payment.estornoDeId, reversalReason: payment.motivoEstorno ?? undefined }
+      : { id: payment.id, dateIso: payment.dataPagamento, amount: Number(payment.valor), method: payment.formaPagamento ? PAYMENT_ENUM_LABELS[payment.formaPagamento] : undefined, note: payment.observacoes ?? undefined, reversedById: reversalByPayment.get(payment.id)?.id, reversalReason: reversalByPayment.get(payment.id)?.motivoEstorno ?? undefined }),
   };
 };
 
@@ -557,10 +580,11 @@ const activityBundle = (dto: ActivityBundleDto): ActivityBundle => ({ activities
 // (origem=contratacao_obra) + especialização + fornecedor, criados atomicamente. Ver §4.20/§4.21.
 // ————————————————————————————————————————————————————————————————
 type AllocationDto = { id: string; codigo: string; obraId: string; profissionalId: string; profissionalNome: string; funcao: string; inicio: string; termino: string; modalidade: string; quantidade: string; valorUnitario: string };
-type ContractPaymentDto = { id: string; dataPagamento: string; valor: string; observacoes: string | null; estornoDeId: string | null; motivoEstorno: string | null };
+type ContractPaymentDto = { referenciaCliente?: string | null; origemDescricao?: string | null; id: string; dataPagamento: string; valor: string; observacoes: string | null; estornoDeId: string | null; motivoEstorno: string | null };
 type WorkContractDto = {
   id: string; codigo: string; obraId: string; tipoFornecimento: string; dataContratacao: string; fornecedorId: string; fornecedorNome: string;
   descricao: string; valorContratado: string; vencimento: string; observacoes: string | null; pago: string; saldo: string; statusDerivado: string;
+  numeroDocumento?: string | null; tipoDocumento?: string | null; tipoLancamento?: string | null;
   dataUltimoPagamento: string | null; pagamentos: ContractPaymentDto[];
 };
 
@@ -577,22 +601,24 @@ export const mapWorkContract = (row: WorkContractDto): WorkSupplier => {
   const reversedPaymentIds = new Set(row.pagamentos.filter((payment) => payment.estornoDeId).map((payment) => payment.estornoDeId));
   const effectivePayments = row.pagamentos.filter((payment) => !payment.estornoDeId && !reversedPaymentIds.has(payment.id));
   return {
-    databaseId: row.id, id: row.codigo, name: row.fornecedorNome, supplyType: FORNECIMENTO[row.tipoFornecimento] ?? 'Serviço', description: row.descricao,
+    databaseId: row.id, supplierLocked: row.pagamentos.length > 0, supplierDatabaseId: row.fornecedorId, id: row.codigo, name: row.fornecedorNome, supplyType: FORNECIMENTO[row.tipoFornecimento] ?? 'Serviço', description: row.descricao,
     contractedAmount: Number(row.valorContratado), paidAmount: Number(row.pago), status: row.statusDerivado as WorkSupplierStatus,
     contractDateIso: row.dataContratacao, dueDateIso: row.vencimento,
     lastPaymentDateIso: row.dataUltimoPagamento ?? effectivePayments.at(-1)?.dataPagamento,
     notes: row.observacoes ?? undefined, documents: [],
-    payments: effectivePayments.map((payment) => ({ id: payment.id, amount: Number(payment.valor), dateIso: payment.dataPagamento, note: payment.observacoes ?? undefined })),
+    documentNumber: row.numeroDocumento ?? undefined, documentType: row.tipoDocumento ?? undefined, expenseKind: row.tipoLancamento === 'tributo' ? 'tributo' : 'despesa',
+    payments: effectivePayments.map((payment) => ({ id: payment.id, amount: Number(payment.valor), dateIso: payment.dataPagamento, note: payment.observacoes ?? undefined, reference: payment.referenciaCliente ?? undefined, origin: payment.origemDescricao ?? undefined })),
+    paymentHistory: row.pagamentos.map((payment) => ({ id: payment.id, amount: Number(payment.valor), dateIso: payment.dataPagamento, note: payment.observacoes ?? undefined, reference: payment.referenciaCliente ?? undefined, origin: payment.origemDescricao ?? undefined, reversed: reversedPaymentIds.has(payment.id), reversalOf: payment.estornoDeId ?? undefined })),
   };
 };
 
 // Grupo 10: consultas financeiras e diário usam as linhas imutáveis já gravadas;
 // não existe tabela duplicada de "lançamentos financeiros".
-type FinanceEntryDto = { id: string; codigo: string | null; tipo: 'aporte' | 'ajuste'; descricao: string;
+type FinanceEntryDto = { id: string; codigo: string | null; tipo: 'aporte' | 'ajuste' | 'pagamento'; descricao: string;
   parte: string; valor: string; data: string; origemId: string | null; estornoDeId: string | null };
 type WorkFinanceDto = { obraId: string; equipeCusto: string; fornecedoresContratado: string;
   fornecedoresPago: string; fornecedoresPendente: string; aportesRecebidos: string;
-  ajustesLiquidos: string; caixaDisponivel: string; entradas: FinanceEntryDto[] };
+  ajustesLiquidos: string; caixaDisponivel: string; movimentacoes?: FinanceEntryDto[]; entradas: FinanceEntryDto[] };
 type JournalFileDto = { id: string; nome: string; tamanho: number; mimeType: string };
 type JournalDto = { id: string; codigo: string; tipo: string; titulo: string; descricao: string;
   ocorridoEm: string; progressoRegistrado: string | null; autorNome: string; arquivos: JournalFileDto[] };
@@ -620,16 +646,17 @@ const JOURNAL_KIND_CODE: Record<WorkJournalEntry['kind'], string> = {
   'Atualização': 'atualizacao', 'Ocorrência': 'ocorrencia', 'Pendência': 'pendencia', 'Arquivo': 'arquivo',
 };
 export const mapWorkFinance = (row: WorkFinanceDto): WorkFinanceRecord => {
-  const reversedIds = new Set(row.entradas.map((entry) => entry.estornoDeId).filter((id): id is string => Boolean(id)));
+  const movements = row.movimentacoes ?? row.entradas;
+  const reversedIds = new Set(movements.map((entry) => entry.estornoDeId).filter((id): id is string => Boolean(id)));
   return {
     workDatabaseId: row.obraId, teamCost: Number(row.equipeCusto), supplierContracted: Number(row.fornecedoresContratado),
     supplierPaid: Number(row.fornecedoresPago), supplierPending: Number(row.fornecedoresPendente),
     totalCommitted: Number(row.equipeCusto) + Number(row.fornecedoresContratado),
     contributionsReceived: Number(row.aportesRecebidos), cashAdjustments: Number(row.ajustesLiquidos),
     cashMovements: Number(row.aportesRecebidos) + Number(row.ajustesLiquidos), availableCash: Number(row.caixaDisponivel),
-    entries: row.entradas.map((entry) => ({ databaseId: entry.id, id: entry.codigo ?? `EST-${entry.id.slice(0, 8)}`,
-      kind: entry.tipo === 'aporte' ? 'Aporte' : 'Ajuste', description: entry.descricao,
-      party: entry.parte, amount: Number(entry.valor), dateIso: entry.data, status: 'Registrado',
+    entries: movements.map((entry) => ({ databaseId: entry.id, id: entry.codigo ?? `EST-${entry.id.slice(0, 8)}`,
+      kind: entry.tipo === 'aporte' ? 'Aporte' : entry.tipo === 'pagamento' ? 'Pagamento' : 'Ajuste', description: entry.descricao,
+      party: entry.parte, amount: Number(entry.valor), dateIso: entry.data, status: entry.estornoDeId ? 'Estorno' : reversedIds.has(entry.id) ? 'Estornado' : 'Registrado',
       sourceId: entry.origemId ?? undefined,
       canReverse: entry.tipo === 'ajuste' && !entry.estornoDeId && !reversedIds.has(entry.id) })),
   };
@@ -861,6 +888,10 @@ export const registryService = {
     const result = await apiClient.request<Collection<SupplierDto>>(`/fornecedores${search ? `?search=${encodeURIComponent(search)}` : ''}`);
     return result.data.map(mapSupplier);
   },
+  async createSupplier(name: string, phone: string): Promise<SupplierRecord> {
+    const row = await apiClient.request<SupplierDto>('/fornecedores', { method: 'POST', body: JSON.stringify({ nome: name.trim(), telefone: phone.trim() }) });
+    return mapSupplier(row);
+  },
   async listExpenseCategories(): Promise<CategoryRecord[]> {
     const result = await apiClient.request<Collection<CategoryDto>>('/categorias-despesa');
     return result.data.map(mapCategory);
@@ -871,13 +902,32 @@ export const registryService = {
   },
   getExpense: async (databaseId: string) => mapExpense(await apiClient.request<ExpenseDto>(`/despesas/${databaseId}`)),
   async saveExpense(data: FormData, categories: CategoryRecord[], suppliers: SupplierRecord[]): Promise<ExpenseRecord> {
-    const { supplierName, alreadyPaid, core, payment } = expensePayload(data, categories);
-    // Buscar-ou-criar fornecedor por nome exato (o datalist reaproveita nomes existentes; não funde por semelhança — §4.13).
-    const existing = suppliers.find((supplier) => supplier.name.trim().toLowerCase() === supplierName.toLowerCase());
-    const fornecedorId = existing?.databaseId ?? (await apiClient.request<SupplierDto>('/fornecedores', { method: 'POST', body: JSON.stringify({ nome: supplierName }) })).id;
+    const { supplierName: supplierSelection, alreadyPaid, core, payment } = expensePayload(data, categories);
+    // Despesa deve usar um fornecedor previamente cadastrado na tela de Fornecedores.
+    const existing = suppliers.find((supplier) => supplier.databaseId === supplierSelection);
+    if (!existing) throw new Error('Selecione um fornecedor cadastrado na tela de Fornecedores.');
+    const fornecedorId = existing.databaseId;
     const dto = await apiClient.request<ExpenseDto>('/despesas', { method: 'POST', body: JSON.stringify({ fornecedorId, ...core }) });
     if (alreadyPaid && payment) await apiClient.request(`/despesas/${dto.id}/pagamentos`, { method: 'POST', body: JSON.stringify(payment) });
     return mapExpense(await apiClient.request<ExpenseDto>(`/despesas/${dto.id}`));
+  },
+  async updateExpenseSupplier(id: string, fornecedorId: string): Promise<ExpenseRecord> {
+    return mapExpense(await apiClient.request<ExpenseDto>(`/despesas/${id}`, { method: 'PATCH', body: JSON.stringify({ fornecedorId }) }));
+  },
+  async registerExpensePayment(id: string, payment: { dateIso: string; amount: number; method?: string; note?: string }): Promise<ExpenseRecord> {
+    await apiClient.request(`/despesas/${id}/pagamentos`, { method: 'POST', body: JSON.stringify({
+      dataPagamento: payment.dateIso, valor: payment.amount.toFixed(2), formaPagamento: payment.method ? paymentToEnum(payment.method) : null,
+      contaFinanceiraId: null, observacoes: payment.note?.trim() || null,
+    }) });
+    return this.getExpense(id);
+  },
+  async reverseExpensePayment(id: string, paymentId: string, reason: string): Promise<ExpenseRecord> {
+    await apiClient.request(`/despesas/${id}/pagamentos/${paymentId}/estornar`, { method: 'POST', body: JSON.stringify({ motivo: reason.trim() }) });
+    return this.getExpense(id);
+  },
+  async updateWorkContractSupplier(obraId: string, id: string, fornecedorId: string): Promise<WorkSupplier[]> {
+    const result = await apiClient.request<Collection<WorkContractDto>>(`/obras/${obraId}/contratacoes/${id}`, { method: 'PATCH', body: JSON.stringify({ fornecedorId }) });
+    return result.data.map(mapWorkContract);
   },
   async payExpense(expense: ExpenseRecord, dataPagamento: string): Promise<ExpenseRecord> {
     await apiClient.request(`/despesas/${expense.databaseId}/pagamentos`, { method: 'POST', body: JSON.stringify({ dataPagamento, valor: expense.balance.toFixed(2) }) });
@@ -1057,17 +1107,45 @@ export const registryService = {
     const link = document.createElement('a'); link.href = url; link.download = name; link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   },
-  async createWorkContract(obraId: string, draft: { name: string; supplyType: string; description: string; contractedAmount: number; contractDateIso: string; dueDateIso: string; notes?: string }): Promise<WorkSupplier[]> {
+  async createWorkContract(obraId: string, draft: { supplierId: string; supplyType: string; description: string; contractedAmount: number; contractDateIso: string; dueDateIso: string; notes?: string; documentNumber?: string; documentType?: string; expenseKind?: string }): Promise<WorkSupplier[]> {
     const result = await apiClient.request<Collection<WorkContractDto>>(`/obras/${obraId}/contratacoes`, { method: 'POST', body: JSON.stringify({
-      fornecedorNome: draft.name.trim(), tipoFornecimento: FORNECIMENTO_CODE[draft.supplyType] ?? 'servico', descricao: draft.description,
+      numeroDocumento: draft.documentNumber?.trim() || null, tipoDocumento: draft.documentType?.trim() || null, tipoLancamento: draft.expenseKind ?? 'despesa',
+      fornecedorId: draft.supplierId, tipoFornecimento: FORNECIMENTO_CODE[draft.supplyType] ?? 'servico', descricao: draft.description,
       valorContratado: (draft.contractedAmount || 0).toFixed(2), dataContratacao: draft.contractDateIso, vencimento: draft.dueDateIso, observacoes: draft.notes?.trim() || null,
     }) });
     return result.data.map(mapWorkContract);
   },
-  async payWorkContract(obraId: string, contractDatabaseId: string, draft: { amount: number; dateIso: string; note?: string }): Promise<WorkSupplier[]> {
-    const result = await apiClient.request<Collection<WorkContractDto>>(`/obras/${obraId}/contratacoes/${contractDatabaseId}/pagamentos`, { method: 'POST', body: JSON.stringify({
+  async payWorkContract(obraId: string, contractDatabaseId: string, draft: { amount: number; dateIso: string; note?: string; reference?: string; origin?: string; proof?: File }): Promise<WorkSupplier[]> {
+    const result = await apiClient.request<Collection<WorkContractDto> & { pagamentoId: string }>(`/obras/${obraId}/contratacoes/${contractDatabaseId}/pagamentos`, { method: 'POST', body: JSON.stringify({
+      referenciaCliente: draft.reference?.trim() || null, origemDescricao: draft.origin?.trim() || null,
       dataPagamento: draft.dateIso, valor: (draft.amount || 0).toFixed(2), observacoes: draft.note?.trim() || null,
     }) });
+    const suppliers = result.data.map(mapWorkContract);
+    if (draft.proof) {
+      try { await this.uploadWorkDocument(obraId, contractDatabaseId, draft.proof, result.pagamentoId); }
+      catch (error) { throw new PartialWorkUploadError(suppliers, result.pagamentoId, error); }
+    }
+    return suppliers;
+  },
+  async reverseWorkContractPayment(obraId: string, id: string, paymentId: string, reason: string): Promise<WorkSupplier[]> {
+    const result = await apiClient.request<Collection<WorkContractDto>>(`/obras/${obraId}/contratacoes/${id}/pagamentos/${paymentId}/estornar`, { method: 'POST', body: JSON.stringify({motivo:reason}) });
     return result.data.map(mapWorkContract);
   },
+  async listWorkDocuments(obraId: string, id: string, paymentId?: string): Promise<WorkDocument[]> {
+    const suffix = paymentId ? `/pagamentos/${paymentId}` : '';
+    const result = await apiClient.request<Collection<{id:string;nome:string;tamanho:number}>>(`/obras/${obraId}/contratacoes/${id}${suffix}/documentos`);
+    return result.data.map(row=>({id:row.id,name:row.nome,size:row.tamanho}));
+  },
+  async uploadWorkDocument(obraId: string, id: string, file: File, paymentId?: string): Promise<void> {
+    const suffix = paymentId ? `/pagamentos/${paymentId}` : '';
+    const body = new FormData(); body.set('arquivo',file);
+    await apiClient.request(`/obras/${obraId}/contratacoes/${id}${suffix}/documentos`,{method:'POST',body});
+  },
 };
+
+export type WorkDocument = { id: string; name: string; size: number };
+export class PartialWorkUploadError extends Error {
+  constructor(public suppliers: WorkSupplier[], public paymentId: string, cause: unknown) {
+    super('Pagamento registrado. O comprovante não foi anexado; tente novamente no histórico do lançamento.', {cause});
+  }
+}

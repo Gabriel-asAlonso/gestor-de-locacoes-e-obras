@@ -1,7 +1,5 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
-# dependencies
-/node_modules
+# Dependências e caches de ferramentas
+/node_modules/
 /.pnp
 .pnp.*
 .yarn/*
@@ -9,42 +7,46 @@
 !.yarn/plugins
 !.yarn/releases
 !.yarn/versions
-
-# testing
-/coverage
-
-# next.js
 /.next/
+/.vinext/
+/.wrangler/
+/.sites-runtime/
+/.vercel/
+/dist/
 /out/
+/coverage/
+*.tsbuildinfo
+next-env.d.ts
 
-# misc
-.DS_Store
-*.pem
+# Artefatos locais de testes, protótipos e entregas
+/.tmp/
+/tmp/
+/output/
+/outputs/
+/work/
 
-# debug
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.pnpm-debug.log*
-
-# env files (can opt-in for committing if needed)
+# Credenciais, dados locais e lotes de clientes
 .env*
 !.env.example
+*.pem
+*.key
+*.p12
+*.pfx
 /.data/
-# client data batches (personal data from contracts) stay local
 /migracao/dados/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
 
-# vercel
-.vercel
+# Configurações pessoais de assistentes
+/.claude/
+/CLAUDE.md
 
-# typescript
-next-env.d.ts
-*.tsbuildinfo
-/dist/
-/.wrangler/
-/.sites-runtime/
-/outputs/
-/work/
+# Logs e arquivos do sistema operacional
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+.DS_Store
+Thumbs.db

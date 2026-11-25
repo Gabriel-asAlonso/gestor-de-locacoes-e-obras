@@ -19,7 +19,7 @@ const selection = {
 };
 
 export type ExpenseRow = { id: string; valor: string; vencimento: string } & Record<string, unknown>;
-export interface PaymentState { id: string; dataPagamento: string; valorCents: number; formaPagamento: string | null; contaFinanceiraId: string | null; observacoes: string | null; estornoDeId: string | null; motivoEstorno: string | null }
+export interface PaymentState { referenciaCliente?: string | null; origemDescricao?: string | null; id: string; dataPagamento: string; valorCents: number; formaPagamento: string | null; contaFinanceiraId: string | null; observacoes: string | null; estornoDeId: string | null; motivoEstorno: string | null }
 export interface ExpenseState { pagoCents: number; saldoCents: number; status: string; dataPagamento: string | null; pagamentos: PaymentState[] }
 
 const STATUS_RANK: Record<string, number> = { Vencido: 0, Pendente: 1, Pago: 2 };
@@ -32,6 +32,7 @@ export async function loadPaymentStates(db: ReadDb, expenses: ExpenseRow[]): Pro
   for (const row of paymentRows) {
     const list = byExpense.get(row.despesa_id) ?? [];
     list.push({
+      referenciaCliente: row.referencia_cliente ?? null, origemDescricao: row.origem_descricao ?? null,
       id: row.id, dataPagamento: row.data_pagamento, valorCents: cents(row.valor as unknown as string), formaPagamento: (row.forma_pagamento as string | null) ?? null,
       contaFinanceiraId: (row.conta_financeira_id as string | null) ?? null, observacoes: (row.observacoes as string | null) ?? null,
       estornoDeId: (row.estorno_de_id as string | null) ?? null, motivoEstorno: (row.motivo_estorno as string | null) ?? null,
@@ -67,6 +68,7 @@ function present(row: ExpenseRow, state: ExpenseState) {
     pago: money(state.pagoCents), saldo: money(state.saldoCents), statusDerivado: state.status, dataPagamento: state.dataPagamento,
     pagamentos: state.pagamentos.map((payment) => ({
       id: payment.id, dataPagamento: payment.dataPagamento, valor: money(payment.valorCents), formaPagamento: payment.formaPagamento,
+      referenciaCliente: payment.referenciaCliente ?? null, origemDescricao: payment.origemDescricao ?? null,
       contaFinanceiraId: payment.contaFinanceiraId, observacoes: payment.observacoes, estornoDeId: payment.estornoDeId, motivoEstorno: payment.motivoEstorno,
     })),
   };
@@ -109,6 +111,19 @@ export async function findExpense(id: string) {
   });
 }
 
+export async function updateExpenseSupplier(id: string, fornecedorId: string, context: WriteContext, origem = 'operacao') {
+  await withTransaction(context, async (db, audit) => {
+    const [expense] = await db.select({ origem: despesas.origem, fornecedorId: despesas.fornecedor_id }).from(despesas).where(eq(despesas.id, id)).limit(1);
+    if (!expense || expense.origem !== origem) throw new NotFoundError('Despesa não encontrada neste módulo.');
+    const [payment] = await db.select({ id: pagamentos_despesa.id }).from(pagamentos_despesa).where(eq(pagamentos_despesa.despesa_id, id)).limit(1);
+    if (payment && expense.fornecedorId !== fornecedorId) throw new BusinessRuleError('O fornecedor não pode ser alterado após registrar pagamentos, inclusive estornados.');
+    const [supplier] = await db.select({ id: fornecedores.id }).from(fornecedores).where(and(eq(fornecedores.id, fornecedorId), eq(fornecedores.ativo, true))).limit(1);
+    if (!supplier) throw new NotFoundError('Fornecedor não encontrado ou inativo.');
+    await db.update(despesas).set({ fornecedor_id: fornecedorId, updated_at: audit.updated_at, updated_by: audit.updated_by }).where(eq(despesas.id, id));
+  });
+  return (await findExpense(id))!;
+}
+
 export async function createExpense(input: ExpenseCreateDto, context: WriteContext) {
   const [supplier] = await withRead((db) => db.select({ id: fornecedores.id }).from(fornecedores).where(and(eq(fornecedores.id, input.fornecedorId), eq(fornecedores.ativo, true))).limit(1));
   if (!supplier) throw new NotFoundError('Fornecedor não encontrado ou inativo.');
@@ -148,6 +163,7 @@ export async function registerPayment(despesaId: string, input: PaymentCreateDto
     if (valorCents > saldoCents) throw new BusinessRuleError(`O pagamento não pode superar o saldo em aberto de R$ ${money(saldoCents)}.`);
     const [row] = await db.insert(pagamentos_despesa).values({
       despesa_id: despesaId, data_pagamento: input.dataPagamento, valor: input.valor, forma_pagamento: input.formaPagamento ?? null,
+      referencia_cliente: input.referenciaCliente ?? null, origem_descricao: input.origemDescricao ?? null,
       conta_financeira_id: input.contaFinanceiraId, observacoes: input.observacoes, created_by: audit.created_by,
     }).returning({ id: pagamentos_despesa.id });
     await afterInsert?.(db, audit, row!.id);

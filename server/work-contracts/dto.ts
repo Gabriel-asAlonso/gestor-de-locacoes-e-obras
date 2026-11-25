@@ -14,12 +14,17 @@ export const contractCreateSchema = z.object({
   valorContratado: decimalString.refine((value) => Number(value) > 0, { message: 'O valor contratado deve ser maior que zero.' }),
   dataContratacao: dateString,
   vencimento: dateString,
+  numeroDocumento: optionalText(100).optional(),
+  tipoDocumento: optionalText(40).optional(),
+  tipoLancamento: z.enum(['despesa', 'tributo']).optional(),
   observacoes: optionalText(5000),
-}).strict().refine((value) => Boolean(value.fornecedorId) || Boolean(value.fornecedorNome), { message: 'Informe o fornecedor (id ou nome).', path: ['fornecedorId'] });
+}).strict().refine((value) => Boolean(value.fornecedorId) || Boolean(value.fornecedorNome), { message: 'Selecione um fornecedor já cadastrado.', path: ['fornecedorId'] });
 
 export const contractPaymentSchema = z.object({
   dataPagamento: dateString,
   valor: decimalString,
+  referenciaCliente: optionalText(100).optional(),
+  origemDescricao: optionalText(200).optional(),
   observacoes: optionalText(5000),
 }).strict();
 

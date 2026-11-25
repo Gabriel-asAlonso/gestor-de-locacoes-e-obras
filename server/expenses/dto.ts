@@ -40,6 +40,8 @@ export const expenseCreateSchema = z.object({
 }).strict();
 
 export const paymentCreateSchema = z.object({
+  referenciaCliente: optionalText(100).optional(),
+  origemDescricao: optionalText(200).optional(),
   dataPagamento: dateString,
   valor: decimalString,
   formaPagamento: z.enum(domains.pagamento).nullish(),
@@ -49,6 +51,7 @@ export const paymentCreateSchema = z.object({
 
 export const paymentReversalSchema = z.object({ motivo: z.string().trim().min(1, 'Informe o motivo do estorno.').max(500) }).strict();
 export const expenseIdSchema = z.object({ id: z.string().uuid() }).strict();
+export const expenseSupplierSchema = z.object({ fornecedorId: z.string().uuid() }).strict();
 export const paymentParamsSchema = z.object({ id: z.string().uuid(), pagId: z.string().uuid() }).strict();
 
 export type ExpenseListQuery = z.infer<typeof expenseListQuerySchema>;

@@ -112,7 +112,7 @@ test('database on 0010 upgrades through every later migration',()=>{
   try {
     applyMigrationPrefix(raw,11);
     assert.deepEqual(migrate(raw),migrationFiles().slice(11).map(file=>file.tag));
-    assert.equal(assertMigrationsReady(raw).tag,'0018_senha_provisoria');
+    assert.equal(assertMigrationsReady(raw).tag,migrationFiles().at(-1).tag);
     assert.deepEqual(raw.prepare('PRAGMA foreign_key_check').all(),[]);
   } finally {raw.close();}
 });
@@ -120,9 +120,10 @@ test('database on immutable 0013 upgrades through 0014 and 0015, then rejects in
   const raw=openSqlite(':memory:');
   try {
     applyMigrationPrefix(raw,14);
-    assert.throws(()=>assertMigrationsReady(raw),/Migrations pendentes: 0014_migracao_pendencias, 0015_reforcos_integridade_incrementais, 0016_greedy_shooting_star, 0017_gestor_e_master_unico, 0018_senha_provisoria/);
-    assert.deepEqual(migrate(raw),['0014_migracao_pendencias','0015_reforcos_integridade_incrementais','0016_greedy_shooting_star','0017_gestor_e_master_unico','0018_senha_provisoria']);
-    assert.deepEqual(assertMigrationsReady(raw),{tag:'0018_senha_provisoria',migrations:19});
+    const pending=migrationFiles().slice(14).map(file=>file.tag);
+    assert.throws(()=>assertMigrationsReady(raw),error=>pending.every(tag=>error.message.includes(tag)));
+    assert.deepEqual(migrate(raw),pending);
+    assert.deepEqual(assertMigrationsReady(raw),{tag:migrationFiles().at(-1).tag,migrations:migrationFiles().length});
     raw.exec("BEGIN; INSERT INTO __write_context(id,contexto_ator) VALUES(1,'teste-0015')");
     assert.throws(()=>raw.exec("INSERT INTO imobiliarias(codigo,razao_social,documento,creci,contato_nome,observacoes) VALUES('IMO-0015','Teste','123','CRECI','Contato','   ')") ,/imobiliarias_observacoes_text/);
     raw.exec('ROLLBACK');
@@ -184,7 +185,18 @@ test('all modeled tables, columns, PKs, FKs, nullability, checks and indexes mat
       // representation while still requiring every modeled constraint by name.
       const triggerDdl=raw.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger' AND tbl_name=?").all(name).map(row=>row.sql).join('\n');
       const enforcementSql=`${ddl}\n${triggerDdl}`;
-      for(const check of config.checks) assert.ok(enforcementSql.includes(check.name),`${name} constraint ${check.name}`);
+      // 0020 is already applied and its two column CHECKs are unnamed. Validate
+      // their equivalent SQL without changing the published migration checksum.
+      const unnamedChecks={
+        pagamentos_despesa_referencia_cliente_text:["CHECK (referencia_cliente IS NULL OR","typeof(referencia_cliente) = 'text'","length(trim(referencia_cliente)) > 0"],
+        pagamentos_despesa_referencia_cliente_length:["CHECK (referencia_cliente IS NULL OR","length(referencia_cliente) <= 100"],
+        pagamentos_despesa_origem_descricao_text:["CHECK (origem_descricao IS NULL OR","typeof(origem_descricao) = 'text'","length(trim(origem_descricao)) > 0"],
+        pagamentos_despesa_origem_descricao_length:["CHECK (origem_descricao IS NULL OR","length(origem_descricao) <= 200"],
+      };
+      for(const check of config.checks) {
+        const clauses=unnamedChecks[check.name];
+        assert.ok(enforcementSql.includes(check.name) || (clauses && clauses.every(clause=>enforcementSql.includes(clause))),`${name} constraint ${check.name}`);
+      }
       const indexes=raw.prepare(`PRAGMA index_list("${name}")`).all();
       for(const index of config.indexes) assert.ok(indexes.some(i=>i.name===index.config.name&&Boolean(i.unique)===index.config.unique),`${name} INDEX ${index.config.name}`);
       // Verify every modeled field, not just agreement between two implementation files.

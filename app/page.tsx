@@ -28,17 +28,13 @@ import {
   LogOut,
   MapPin,
   Menu,
-  MoreHorizontal,
-  Ban,
-  Paperclip,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
-  Pause,
   PencilLine,
+  Pause,
   Phone,
-  Play,
   Plus,
   ReceiptText,
   RotateCcw,
@@ -54,17 +50,22 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
-  type WorkActivity,
-  type WorkActivityStatus,
   type WorkContribution,
   type WorkFinancialEntry,
-  type WorkJournalEntry,
   type WorkPartner,
-  type WorkPendingItem,
   type WorkSupplier,
   type WorkTeamAllocation,
 } from "./work-detail-mocks";
 import { WorkSuppliersPanel } from "./work-suppliers";
+import { WorkSidePanel } from "./work-side-panel";
+import { WorkCashPanel, WorkFinanceSummary } from "./work-finance-panel";
+import "./work-operations.css";
+import { FinanceSuppliersPage } from "./finance-suppliers-page";
+import { FinanceCashFlowPage } from "./finance-cash-flow-page";
+import { FinanceRateiosPage } from "./finance-rateios-page";
+import { ReportsPage } from "./reports-page";
+import { canViewReports } from "./reports-model";
+import { SupplierSelect, SupplierLinkEditor } from "./supplier-select";
 import { WorkPartnersPanel } from "./work-partners";
 import { participationTotal } from "./work-partners-model";
 import {
@@ -82,7 +83,7 @@ import {
   type ChargeNegotiation,
   type NegotiationTerms,
 } from "./charge-negotiation";
-import { PartialJournalUploadError, registryService, type AgencyRecord, type CategoryRecord, type ChargeBundle, type ChargeItemRecord, type ChargeRecord, type ContractRecord, type ExpenseRecord, type LinkedDocumentKind, type PortfolioRecord, type ProfessionalRecord, type PropertyRecord, type SupplierRecord, type TenantRecord, type UnitRecord, type WorkFinanceRecord, type WorkPanelRecord } from "./services/registry.service";
+import { registryService, type AgencyRecord, type CategoryRecord, type ChargeBundle, type ChargeItemRecord, type ChargeRecord, type ContractRecord, type ExpenseRecord, type LinkedDocumentKind, type PortfolioRecord, type ProfessionalRecord, type PropertyRecord, type SupplierRecord, type TenantRecord, type UnitRecord, type WorkFinanceRecord, type WorkPanelRecord } from "./services/registry.service";
 import { CategorizedDocumentCollection, CategorizedDocumentManager, DocumentCollection, DocumentManager } from "./document-manager";
 import { FileField } from "./file-field";
 import { ConfirmDialog, useDiscardGuard, type ConfirmPrompt } from "./confirm-dialog";
@@ -113,12 +114,12 @@ import {
 
 type Status = "Vencida" | "Em aberto" | "Próxima" | "Parcial" | "Negociada" | "Recebida";
 type ExpenseStatus = "Pendente" | "Pago" | "Vencido";
-type AppModule = "Módulo 1" | "Módulo 2";
-type Page = "Visão geral" | "Carteiras" | "Imóveis" | "Unidades" | "Locatários" | "Contratos" | "Cobranças" | "Despesas" | "Obras" | "Nova obra" | "Detalhe da obra" | "Usuários e permissões" | "Logs e auditoria" | "Migrações";
-const MODULE_LABEL: Record<AppModule, string> = { "Módulo 1": "Locações", "Módulo 2": "Obras" };
+type AppModule = "Módulo 1" | "Módulo 2" | "Financeiro";
+type Page = "Visão geral" | "Carteiras" | "Imóveis" | "Unidades" | "Locatários" | "Contratos" | "Cobranças" | "Contas a pagar" | "Fornecedores" | "Fluxo de caixa" | "Rateios" | "Obras" | "Nova obra" | "Detalhe da obra" | "Usuários e permissões" | "Logs e auditoria" | "Migrações" | "Relatórios e exportações";
+const MODULE_LABEL: Record<AppModule, string> = { "Módulo 1": "Locações", "Módulo 2": "Obras", Financeiro: "Financeiro" };
 const PAGE_AREA: Partial<Record<Page, string>> = {
   Carteiras: "Estrutura", Imóveis: "Estrutura", Unidades: "Estrutura", Locatários: "Estrutura",
-  Contratos: "Locação", Cobranças: "Locação", Despesas: "Financeiro",
+  Contratos: "Locação", Cobranças: "Locação", "Contas a pagar": "Financeiro", Fornecedores: "Financeiro", "Fluxo de caixa": "Financeiro", "Rateios": "Financeiro",
   "Nova obra": "Obras", "Detalhe da obra": "Obras",
   "Usuários e permissões": "Administração",
   "Logs e auditoria": "Administração",
@@ -126,14 +127,14 @@ const PAGE_AREA: Partial<Record<Page, string>> = {
 };
 const PAGE_VIEW_PERMISSION: Partial<Record<Page, string>> = {
   Carteiras: 'carteiras:ler', Imóveis: 'imoveis:ler', Unidades: 'unidades:ler', Locatários: 'locatarios:ler',
-  Contratos: 'contratos:ler', Cobranças: 'cobrancas:ler', Despesas: 'despesas:ler', Obras: 'obras:ler',
+  Contratos: 'contratos:ler', Cobranças: 'cobrancas:ler', 'Contas a pagar': 'despesas:ler', Fornecedores: 'fornecedores:ler', 'Rateios': 'despesas:ler', Obras: 'obras:ler',
   'Nova obra': 'obras:criar', 'Detalhe da obra': 'obras:ler', 'Usuários e permissões': 'usuarios:ler', 'Logs e auditoria': 'logs:auditoria:ler',
   'Migrações': 'migracoes:ler',
 };
 const ADMINISTRATION_PAGES: Page[] = ["Usuários e permissões", "Logs e auditoria", "Migrações"];
-const MODULE_ONE_READ_PERMISSIONS = ['painel:ler', 'carteiras:ler', 'imoveis:ler', 'unidades:ler', 'locatarios:ler', 'contratos:ler', 'cobrancas:ler', 'despesas:ler'];
+const MODULE_ONE_READ_PERMISSIONS = ['painel:ler', 'carteiras:ler', 'imoveis:ler', 'unidades:ler', 'locatarios:ler', 'contratos:ler', 'cobrancas:ler'];
 const breadcrumbTrail = (module: AppModule, page: Page) =>
-  (ADMINISTRATION_PAGES.includes(page) ? ["Administração", page] : [MODULE_LABEL[module], PAGE_AREA[page], page])
+  (page === 'Relatórios e exportações' ? ['Documentos', page] : ADMINISTRATION_PAGES.includes(page) ? ["Administração", page] : [MODULE_LABEL[module], PAGE_AREA[page], page])
     .filter((segment, index, list): segment is string => Boolean(segment) && segment !== list[index - 1]);
 type FormKind = "portfolio" | "property" | "unit" | "tenant" | "contract" | "charge" | "expense" | null;
 type ContentState = "ready" | "loading" | "error";
@@ -166,12 +167,9 @@ type WorkFormDraft = {
 };
 type WorkFormErrorKey = keyof WorkFormDraft | "dateRange";
 type WorkFormErrors = Partial<Record<WorkFormErrorKey, string>>;
-type WorkDetailTab = "Resumo" | "Planejamento" | "Equipe" | "Fornecedores" | "Sócios" | "Financeiro" | "Diário e arquivos";
-type WorkDetailAction =
-  | { type: "update" | "activity" | "team" }
-  | { type: "cash" }
-  | { type: "block" | "reprogram"; activity: WorkActivity }
-  | null;
+type WorkDetailTab = "Pagamentos" | "Fornecedores" | "Sócios e aportes" | "Equipe";
+type WorkDetailAction = { type: "team" | "cash" } | null;
+
 type WorkCostSummary = {
   teamCost: number;
   supplierContracted: number;
@@ -211,6 +209,7 @@ type ChargeDraftItem = { name: string; due: string; amount: number; reference?: 
 type Charge = ChargeRecord;
 type Contract = ContractRecord;
 type Expense = ExpenseRecord;
+type ExpensePaymentDialogState = { mode: "register"; expense: Expense } | { mode: "reverse"; expense: Expense; paymentId: string; paymentAmount: number };
 type ReceiptAllocation = { itemIndex: number; amount: number };
 type ReceiptDraft = {
   id: string;
@@ -557,12 +556,14 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
   const sessionPermissionSet = useMemo(() => new Set(session.permissoes), [session.permissoes]);
   const canUseModuleOne = MODULE_ONE_READ_PERMISSIONS.some(permission => sessionPermissionSet.has(permission));
   const canUseModuleTwo = sessionPermissionSet.has('obras:ler');
-  const initialModule: AppModule = canUseModuleOne || !canUseModuleTwo ? 'Módulo 1' : 'Módulo 2';
-  const initialPage: Page = sessionPermissionSet.has('painel:ler') ? 'Visão geral'
-    : canUseModuleTwo ? 'Obras'
-      : sessionPermissionSet.has('usuarios:ler') ? 'Usuários e permissões'
-        : sessionPermissionSet.has('logs:auditoria:ler') ? 'Logs e auditoria'
-        : (Object.entries(PAGE_VIEW_PERMISSION).find(([, permission]) => sessionPermissionSet.has(permission))?.[0] as Page | undefined) ?? 'Visão geral';
+  const canUseModuleFinanceiro = sessionPermissionSet.has('despesas:ler') || sessionPermissionSet.has('fornecedores:ler');
+  const initialModule: AppModule = canUseModuleOne ? 'Módulo 1' : canUseModuleFinanceiro ? 'Financeiro' : canUseModuleTwo ? 'Módulo 2' : 'Módulo 1';
+  const initialPage: Page = initialModule === 'Financeiro' ? (sessionPermissionSet.has('despesas:ler') ? 'Contas a pagar' : 'Fornecedores')
+    : initialModule === 'Módulo 2' ? 'Obras'
+      : sessionPermissionSet.has('painel:ler') ? 'Visão geral'
+        : sessionPermissionSet.has('usuarios:ler') ? 'Usuários e permissões'
+          : sessionPermissionSet.has('logs:auditoria:ler') ? 'Logs e auditoria'
+            : (Object.entries(PAGE_VIEW_PERMISSION).find(([, permission]) => sessionPermissionSet.has(permission) && permission !== 'despesas:ler')?.[0] as Page | undefined) ?? 'Visão geral';
   const [activeModule, setActiveModule] = useState<AppModule>(initialModule);
   const [page, setPage] = useState<Page>(initialPage);
   const [search, setSearch] = useState("");
@@ -574,6 +575,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
   const [selectedContract, setSelectedContract] = useState<Contract | null>(null);
   const [editingContract, setEditingContract] = useState<Contract | null>(null);
   const [selectedExpense, setSelectedExpense] = useState<Expense | null>(null);
+  const [expensePaymentDialog, setExpensePaymentDialog] = useState<ExpensePaymentDialogState | null>(null);
   const [registryDetail, setRegistryDetail] = useState<RegistryDetail | null>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -609,14 +611,14 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
   const [accessUsersError, setAccessUsersError] = useState("");
   const [workTeamsById, setWorkTeamsById] = useState<Record<string, WorkTeamAllocation[]>>({});
   const [workSuppliersById, setWorkSuppliersById] = useState<Record<string, WorkSupplier[]>>({});
+  const [workSupplierCounts, setWorkSupplierCounts] = useState<Record<string, number>>({});
+  const [workSupplierContracts, setWorkSupplierContracts] = useState<WorkSupplier[]>([]);
   const [workFinancialEntriesById, setWorkFinancialEntriesById] = useState<Record<string, WorkFinancialEntry[]>>({});
   const [workFinanceById, setWorkFinanceById] = useState<Record<string, WorkFinanceRecord>>({});
   const [workPanel, setWorkPanel] = useState<WorkPanelRecord>({ attentions: [], commitments: [], positionDateIso: '' });
-  const [workJournalById, setWorkJournalById] = useState<Record<string, WorkJournalEntry[]>>({});
-  const [workPendingItemsById, setWorkPendingItemsById] = useState<Record<string, WorkPendingItem[]>>({});
   const [editingWork, setEditingWork] = useState<WorkRecord | null>(null);
   const [selectedWork, setSelectedWork] = useState<WorkRecord | null>(null);
-  const [selectedWorkTab, setSelectedWorkTab] = useState<WorkDetailTab>("Resumo");
+  const [selectedWorkTab, setSelectedWorkTab] = useState<WorkDetailTab>("Pagamentos");
   const [workFormOrigin, setWorkFormOrigin] = useState<"Obras" | "Detalhe da obra">("Obras");
   const [toast, setToast] = useState<ToastMessage>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -635,7 +637,13 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
   const canResolveMigrations = session.permissoes.includes('migracoes:resolver');
   const canEditContracts = session.permissoes.includes('contratos:editar');
   const canViewPage = useCallback((target: Page, module: AppModule = activeModule) => {
-    if (target === 'Visão geral') return module === 'Módulo 2' ? canUseModuleTwo : sessionPermissionSet.has('painel:ler');
+    if (target === 'Relatórios e exportações') return canViewReports([...sessionPermissionSet]);
+    if (target === 'Visão geral') return module === 'Módulo 2' ? canUseModuleTwo : module === 'Financeiro' ? false : sessionPermissionSet.has('painel:ler');
+    if (target === 'Contas a pagar') return module === 'Financeiro' && sessionPermissionSet.has('despesas:ler');
+    if (target === 'Fluxo de caixa') return module === 'Financeiro' && sessionPermissionSet.has('despesas:ler') && sessionPermissionSet.has('cobrancas:ler');
+    if (target === 'Fornecedores') return module === 'Financeiro' && sessionPermissionSet.has('fornecedores:ler');
+    if (target === 'Rateios') return module === 'Financeiro' && sessionPermissionSet.has('despesas:ler');
+    if (module === 'Financeiro') return false;
     if (target === 'Usuários e permissões' && !isAccountManager) return false;
     const permission = PAGE_VIEW_PERMISSION[target];
     return !permission || sessionPermissionSet.has(permission);
@@ -673,6 +681,15 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
         canUseModuleTwo ? registryService.listWorkFinances() : Promise.resolve([]),
         canUseModuleTwo ? registryService.getWorkPanel() : Promise.resolve({ attentions: [], commitments: [], positionDateIso: '' }),
       ]);
+      const supplierCounts: Record<string, number> = {};
+      const supplierContracts: WorkSupplier[] = [];
+      if (canUseModuleTwo) {
+        const contractResults = await Promise.all(loadedWorks.filter((work) => work.databaseId).map((work) => registryService.listWorkContracts(work.databaseId!)));
+        for (const result of contractResults) for (const contract of result) {
+          supplierContracts.push(contract);
+          if (contract.supplierDatabaseId) supplierCounts[contract.supplierDatabaseId] = (supplierCounts[contract.supplierDatabaseId] ?? 0) + 1;
+        }
+      }
       setPortfolioRecords(loadedPortfolios);
       setPropertyRecords(loadedProperties);
       setUnitRecords(loadedUnits);
@@ -686,6 +703,8 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
       setSupplierRecords(loadedSuppliers);
       setCategoryRecords(loadedCategories);
       setWorkRecordState(loadedWorks);
+      setWorkSupplierCounts(supplierCounts);
+      setWorkSupplierContracts(supplierContracts);
       setWorkFinanceById(Object.fromEntries(loadedWorkFinances.map((finance) => [finance.workDatabaseId, finance])));
       setWorkPanel(loadedWorkPanel);
       setProfessionalRecords(loadedProfessionals);
@@ -778,14 +797,16 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     setToast(null);
   };
   const changePage = (next: Page) => {
-    if (!canViewPage(next)) return;
+    const destinationModule = next === 'Contas a pagar' || next === 'Fornecedores' || next === 'Fluxo de caixa' || next === 'Rateios' ? 'Financeiro' : activeModule;
+    if (!canViewPage(next, destinationModule)) return;
+    if (destinationModule !== activeModule) setActiveModule(destinationModule);
     setPage(next);
     setSearch("");
     setPortfolioFilter("Todas as carteiras");
     setStatusFilter("Todas");
     setCategoryFilter("Todas as categorias");
     setMenuOpen(false);
-    setContentState(navigator.onLine ? "ready" : "error");
+    setContentState(current => current === 'loading' ? current : navigator.onLine ? "ready" : "error");
     if (next === 'Visão geral' && activeModule === 'Módulo 2') {
       void Promise.all([registryService.getWorkPanel(), registryService.listWorkFinances()]).then(([panel, finances]) => {
         setWorkPanel(panel);
@@ -795,12 +816,14 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     window.requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "auto" }));
   };
   const changeModule = (next: AppModule) => {
-    if ((next === 'Módulo 1' && !canUseModuleOne) || (next === 'Módulo 2' && !canUseModuleTwo)) return;
+    if ((next === 'Módulo 1' && !canUseModuleOne) || (next === 'Módulo 2' && !canUseModuleTwo) || (next === 'Financeiro' && !canUseModuleFinanceiro)) return;
     if (next === activeModule) return;
     setActiveModule(next);
+    if (page === 'Relatórios e exportações') { setMenuOpen(false); return; }
     const nextPage: Page = canViewPage('Visão geral', next) ? 'Visão geral'
       : next === 'Módulo 2' ? 'Obras'
-        : (['Carteiras', 'Imóveis', 'Unidades', 'Locatários', 'Contratos', 'Cobranças', 'Despesas'] as Page[]).find(candidate => canViewPage(candidate, next)) ?? 'Visão geral';
+      : next === 'Financeiro' ? (canViewPage('Contas a pagar', next) ? 'Contas a pagar' : 'Fornecedores')
+          : (['Carteiras', 'Imóveis', 'Unidades', 'Locatários', 'Contratos', 'Cobranças'] as Page[]).find(candidate => canViewPage(candidate, next)) ?? 'Visão geral';
     setPage(nextPage);
     setSearch("");
     setPortfolioFilter("Todas as carteiras");
@@ -819,7 +842,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     setSelectedWork(null);
     setMenuOpen(false);
     setSidebarCollapsed(false);
-    setContentState(navigator.onLine ? "ready" : "error");
+    setContentState(current => current === 'loading' ? current : navigator.onLine ? "ready" : "error");
     window.requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "auto" }));
   };
   const beginNewWork = () => {
@@ -854,7 +877,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
       setWorkRecordState((current) => existing ? current.map((work) => work.databaseId === saved.databaseId ? saved : work) : [saved, ...current]);
       setEditingWork(null);
       setSelectedWork(saved);
-      setSelectedWorkTab("Resumo");
+      setSelectedWorkTab("Pagamentos");
       notify(existing ? "Obra atualizada com sucesso." : "Obra criada com sucesso.", saved.id);
       changePage("Detalhe da obra");
     } catch (error) {
@@ -874,15 +897,10 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
       return false;
     }
   };
-  const openWorkDetail = (work: WorkRecord, initialTab: WorkDetailTab = "Resumo") => {
+  const openWorkDetail = (work: WorkRecord, initialTab: WorkDetailTab = "Pagamentos") => {
     setSelectedWork(work);
     setSelectedWorkTab(initialTab);
     changePage("Detalhe da obra");
-  };
-  const updateWorkFromDetail = (nextWork: WorkRecord, message: string) => {
-    setWorkRecordState((current) => current.map((work) => work.id === nextWork.id ? nextWork : work));
-    setSelectedWork(nextWork);
-    notify(message, nextWork.id);
   };
   const retryContent = () => {
     const connected = navigator.onLine;
@@ -891,6 +909,13 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     else setContentState("error");
   };
   // Aplica o estado derivado devolvido pela API (total/recebido/saldo/status/parcelas) no estado local.
+  const refreshCashFlow = async () => {
+    const [bundles, expenses] = await Promise.all([registryService.listCharges(), registryService.listExpenses()]);
+    setChargeRecords(bundles.map((bundle) => bundle.charge));
+    setNegotiationsByCharge(Object.fromEntries(bundles.filter((bundle) => bundle.negotiation).map((bundle) => [bundle.charge.id, bundle.negotiation!])));
+    setReceiptsByCharge(Object.fromEntries(bundles.map((bundle) => [bundle.charge.id, bundle.receipts])));
+    setExpenseRecords(expenses);
+  };
   const applyChargeBundle = (bundle: ChargeBundle) => {
     setChargeRecords((records) => records.map((charge) => charge.databaseId === bundle.charge.databaseId ? bundle.charge : charge));
     setSelectedCharge((charge) => charge?.databaseId === bundle.charge.databaseId ? bundle.charge : charge);
@@ -1043,8 +1068,6 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
         try { await Promise.all(uploads.map((file) => registryService.uploadLinkedDocument('despesa', saved.databaseId, file))); }
         catch (error) { throw new Error(`A despesa foi salva, mas o anexo não pôde ser enviado: ${error instanceof Error ? error.message : 'falha não identificada'}`); }
       }
-      // O fornecedor pode ter sido criado agora; recarrega a lista para o datalist refletir.
-      void registryService.listSuppliers().then(setSupplierRecords).catch((error) => reportClientError(error, 'FRONTEND_BACKGROUND_REFRESH_FAILED', { resource: 'suppliers' }));
       setForm(null);
       notify(saved.status === "Pago" ? "Despesa cadastrada e baixa registrada." : "Despesa cadastrada com sucesso.", saved.id);
       return;
@@ -1119,7 +1142,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
   // Re-read incomplete records whenever a page, drawer or form changes, so warnings follow the latest edits.
   const recordGapsRefreshKey = [page, registryDetail?.record.databaseId, selectedContract?.databaseId, editingContract?.databaseId, selectedWork?.databaseId, form].join("|");
   return <RecordGapsProvider refreshKey={recordGapsRefreshKey} canResolve={canResolveMigrations}><main className={`app-shell ${sidebarCollapsed ? "app-shell-sidebar-collapsed" : ""}`}>
-    <Sidebar session={session} module={activeModule} page={page} attentionCount={chargeAttentionCount} pendingUserCount={accessUsers.filter(entry => entry.user.status === "pendente").length} canViewAdministration={canViewAccessManagement || canViewLogs || canViewMigrations} canUseModuleOne={canUseModuleOne} canUseModuleTwo={canUseModuleTwo} canViewPage={canViewPage} onModuleChange={changeModule} onNavigate={changePage} onLogout={onLogout} open={menuOpen} overlay={overlayNavigation} onClose={() => setMenuOpen(false)} collapsed={sidebarCollapsed} onExpand={() => setSidebarCollapsed(false)} onToggleCollapsed={() => setSidebarCollapsed((current) => !current)} />
+    <Sidebar key={activeModule} session={session} module={activeModule} page={page} attentionCount={chargeAttentionCount} pendingUserCount={accessUsers.filter(entry => entry.user.status === "pendente").length} canViewAdministration={canViewAccessManagement || canViewLogs || canViewMigrations} canUseModuleOne={canUseModuleOne} canUseModuleTwo={canUseModuleTwo} canUseModuleFinanceiro={canUseModuleFinanceiro} canViewPage={canViewPage} onModuleChange={changeModule} onNavigate={changePage} onLogout={onLogout} open={menuOpen} overlay={overlayNavigation} onClose={() => setMenuOpen(false)} collapsed={sidebarCollapsed} onExpand={() => setSidebarCollapsed(false)} onToggleCollapsed={() => setSidebarCollapsed((current) => !current)} />
     <section className="workspace" inert={overlayNavigation && menuOpen ? true : undefined}>
       <header className="topbar">
         <button type="button" ref={menuButtonRef} className="menu-button" onClick={() => setMenuOpen(true)} aria-label="Abrir navegação" aria-expanded={menuOpen} aria-controls="app-sidebar"><Menu aria-hidden="true" /></button>
@@ -1130,34 +1153,32 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
         <div className="topbar-context" title="Sessão protegida, permissões aplicadas e operações registradas na base."><span className="context-dot" /> Operação conectada</div>
       </header>
       <div className="content">
-        {(page === 'Logs e auditoria' || page === 'Migrações' || activeModule === 'Módulo 2') && <p className="integration-notice" role="note">{page === 'Logs e auditoria' ? 'Auditoria persistida no banco; logs técnicos recentes permanecem separados do banco operacional.' : page === 'Migrações' ? 'Pendências da pré-importação ficam registradas e sua resolução é auditável.' : 'Obras, equipe, fornecedores, sócios, aportes, financeiro e diário usam API e banco.'}</p>}
+        {(page === 'Logs e auditoria' || page === 'Migrações' || (activeModule === 'Módulo 2' && page !== 'Detalhe da obra')) && <p className="integration-notice" role="note">{page === 'Logs e auditoria' ? 'Auditoria persistida no banco; logs técnicos recentes permanecem separados do banco operacional.' : page === 'Migrações' ? 'Pendências da pré-importação ficam registradas e sua resolução é auditável.' : 'Obras, equipe, fornecedores, sócios, aportes e financeiro usam API e banco.'}</p>}
         {!online && <ConnectionBanner onRetry={retryContent} />}
-        {contentState === "loading" && <AuthenticatedPageSkeleton variant={page === "Visão geral" ? "dashboard" : page === "Detalhe da obra" ? "detail" : page === "Cobranças" || page === "Despesas" ? "ledger" : "list"} />}
+        {contentState === "loading" && <AuthenticatedPageSkeleton variant={page === "Visão geral" ? "dashboard" : page === "Detalhe da obra" ? "detail" : page === "Cobranças" || page === "Contas a pagar" ? "ledger" : "list"} />}
         {contentState === "error" && online && <SystemError onRetry={retryContent} />}
         {(contentState === "ready" || !online) && <FilterStateContext.Provider value={Boolean(search || portfolioFilter !== "Todas as carteiras" || statusFilter !== "Todas" || categoryFilter !== "Todas as categorias")}><PortfolioOptionsContext.Provider value={portfolioRecords}><div className="page-enter" key={`${activeModule}-${page}`}>
           {page === "Usuários e permissões" && canViewAccessManagement && <AccessManagementPage entries={accessUsers} loading={accessUsersLoading} error={accessUsersError} currentUserId={session.usuario.id} actorRole={session.usuario.perfilCodigo} actorPermissions={session.permissoes} onRetry={() => { void loadAccessUsers(); }} onEntryChanged={(updated) => setAccessUsers(current => current.map(entry => entry.user.id === updated.user.id ? updated : entry))} onEntryAdded={(added) => setAccessUsers(current => [...current, added])} />}
           {page === "Logs e auditoria" && canViewLogs && <LogsPage canViewTechnical={canViewTechnicalLogs} />}
           {page === "Migrações" && canViewMigrations && <MigrationsPage canResolve={canResolveMigrations} />}
+          {page === "Relatórios e exportações" && canViewReports(session.permissoes) && <ReportsPage permissions={session.permissoes} sources={{ contracts: contractRecords, charges: chargeRecords, expenses: expenseRecords, works: workRecordState, workFinances: workFinanceById, properties: propertyRecords, units: unitRecords }} />}
           {activeModule === "Módulo 1" && page === "Visão geral" && <DashboardPage charges={chargeRecords} negotiations={negotiationsByCharge} expenses={expenseRecords} properties={propertyRecords} units={unitRecords} contracts={contractRecords} onNavigate={(next, status) => { changePage(next); if (status) setStatusFilter(status); }} />}
           {activeModule === "Módulo 2" && page === "Visão geral" && <WorksDashboardPage works={workRecordState} costsByWorkId={workCostsById} panel={workPanel} onNewWork={beginNewWork} onOpenWork={openWorkDetail} onNavigate={changePage} />}
           {activeModule === "Módulo 2" && page === "Obras" && <WorksListPage works={workRecordState} costsByWorkId={workCostsById} onNewWork={beginNewWork} onEditWork={beginEditWork} onOpenWork={openWorkDetail} />}
           {activeModule === "Módulo 2" && page === "Nova obra" && <WorkFormPage work={editingWork} works={workRecordState} properties={propertyRecords} units={unitRecords} onCancel={leaveWorkForm} onSave={saveWork} />}
           {activeModule === "Módulo 2" && page === "Detalhe da obra" && selectedWork && <WorkDetailPage
-            key={selectedWork.id} work={selectedWork} initialTab={selectedWorkTab}
+            key={selectedWork.id} work={selectedWork} initialTab={selectedWorkTab} supplierOptions={supplierRecords}
             initialTeam={workTeamsById[selectedWork.id] ?? []}
             onTeamChange={(team) => setWorkTeamsById((current) => ({ ...current, [selectedWork.id]: team }))}
+            canEditSupplier={sessionPermissionSet.has("despesas:criar")} permissions={session.permissoes}
             suppliers={workSuppliersById[selectedWork.id] ?? []}
-            onSuppliersChange={(suppliers) => setWorkSuppliersById((current) => ({ ...current, [selectedWork.id]: suppliers }))}
+            onSuppliersChange={(suppliers) => { setWorkSuppliersById(current => ({ ...current, [selectedWork.id]: suppliers })); const updatedIds = new Set(suppliers.map(supplier => supplier.databaseId)); const contracts = [...workSupplierContracts.filter(contract => !updatedIds.has(contract.databaseId)), ...suppliers]; setWorkSupplierContracts(contracts); const counts: Record<string, number> = {}; for (const contract of contracts) if (contract.supplierDatabaseId) counts[contract.supplierDatabaseId] = (counts[contract.supplierDatabaseId] ?? 0) + 1; setWorkSupplierCounts(counts); }}
             finance={selectedWork.databaseId ? workFinanceById[selectedWork.databaseId] : undefined}
             onFinanceChange={(finance) => setWorkFinanceById((current) => ({ ...current, [finance.workDatabaseId]: finance }))}
             financialEntries={workFinancialEntriesById[selectedWork.id] ?? []}
             onFinancialEntriesChange={(entries) => setWorkFinancialEntriesById((current) => ({ ...current, [selectedWork.id]: entries }))}
-            initialJournal={workJournalById[selectedWork.id] ?? []}
-            onJournalChange={(entries) => setWorkJournalById((current) => ({ ...current, [selectedWork.id]: entries }))}
-            initialPendingItems={workPendingItemsById[selectedWork.id] ?? []}
-            onPendingItemsChange={(items) => setWorkPendingItemsById((current) => ({ ...current, [selectedWork.id]: items }))}
             onBack={() => { setSelectedWork(null); changePage("Obras"); }} onEdit={() => beginEditWork(selectedWork)}
-            onUpdateWork={updateWorkFromDetail} onTransition={transitionWork} professionals={professionalRecords} onNotify={notify}
+            onTransition={transitionWork} professionals={professionalRecords} onNotify={notify}
           />}
           {activeModule === "Módulo 1" && page === "Cobranças" && <ChargesPage charges={filteredCharges} summaryCharges={chargesInScope} negotiations={negotiationsByCharge} total={chargeRecords.length} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} statusFilter={statusFilter} setStatusFilter={setStatusFilter} onOpen={setSelectedCharge} onNew={() => { setChargeSourceContract(null); setForm("charge"); }} onReport={() => setReportOpen(true)} />}
           {activeModule === "Módulo 1" && page === "Carteiras" && <PortfoliosPage portfolios={portfolioRecords} properties={propertyRecords} units={unitRecords} search={search} setSearch={setSearch} onNew={() => { setEditingPortfolio(null); setForm("portfolio"); }} onEdit={(portfolio) => { setEditingPortfolio(portfolio); setForm("portfolio"); }} onViewProperties={(portfolio) => { changePage("Imóveis"); setPortfolioFilter(portfolio.name); }} />}
@@ -1165,7 +1186,15 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
           {activeModule === "Módulo 1" && page === "Unidades" && <UnitsPage units={unitRecords} properties={propertyRecords} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} onNew={() => { setEditingUnit(null); setForm("unit"); }} onOpen={(unit) => { void openRegistryRecord({ kind: "unit", record: unit }); }} onEdit={(unit) => { void beginRegistryEdit({ kind: "unit", record: unit }); }} />}
           {activeModule === "Módulo 1" && page === "Locatários" && <TenantsPage tenants={tenantRecords} agencies={agencyRecords} contracts={contractRecords} charges={chargeRecords} search={search} setSearch={setSearch} onNew={() => { setEditingTenant(null); setForm("tenant"); }} onNewAgency={() => setAgencyModalOpen(true)} onOpen={(tenant) => { void openRegistryRecord({ kind: "tenant", record: tenant }); }} onEdit={(tenant) => { void beginRegistryEdit({ kind: "tenant", record: tenant }); }} />}
           {activeModule === "Módulo 1" && page === "Contratos" && <ContractsPage contracts={contractRecords} charges={chargeRecords} search={search} setSearch={setSearch} portfolioFilter={portfolioFilter} setPortfolioFilter={setPortfolioFilter} onNew={() => setForm("contract")} onOpen={setSelectedContract} />}
-          {activeModule === "Módulo 1" && page === "Despesas" && <ExpensesPage rows={filteredExpenses} total={expenseRecords.length} categories={Array.from(new Set(expenseRecords.map((expense) => expense.category)))} search={search} setSearch={setSearch} statusFilter={statusFilter} setStatusFilter={setStatusFilter} categoryFilter={categoryFilter} setCategoryFilter={setCategoryFilter} onOpen={setSelectedExpense} onNew={() => setForm("expense")} />}
+          {activeModule === "Financeiro" && page === "Fluxo de caixa" && <FinanceCashFlowPage charges={chargeRecords} expenses={expenseRecords} expenseProperty={(expense) => {
+            if (expense.allocationType === 'Unidade') return unitRecords.find((unit) => unit.id === expense.allocationId || unit.databaseId === expense.allocationId)?.property ?? '';
+            if (expense.allocationType === 'Contrato') return contractRecords.find((contract) => contract.id === expense.allocationId || contract.databaseId === expense.allocationId)?.property ?? '';
+            if (expense.allocationType === 'Imóvel') return propertyRecords.find((property) => property.id === expense.allocationId || property.databaseId === expense.allocationId)?.name ?? expense.allocationId ?? '';
+            return '';
+          }} onOpenCharge={setSelectedCharge} onOpenExpense={setSelectedExpense} onRefresh={refreshCashFlow} />}
+          {activeModule === "Financeiro" && page === "Contas a pagar" && <ExpensesPage rows={filteredExpenses} total={expenseRecords.length} categories={Array.from(new Set(expenseRecords.map((expense) => expense.category)))} search={search} setSearch={setSearch} statusFilter={statusFilter} setStatusFilter={setStatusFilter} categoryFilter={categoryFilter} setCategoryFilter={setCategoryFilter} suppliers={supplierRecords} properties={propertyRecords} units={unitRecords} portfolios={portfolioRecords} contracts={contractRecords} canCreateExpense={sessionPermissionSet.has("despesas:criar")} onOpen={setSelectedExpense} onNew={() => setForm("expense")} />}
+          {activeModule === "Financeiro" && page === "Fornecedores" && <FinanceSuppliersPage suppliers={supplierRecords} expenses={expenseRecords} workCounts={workSupplierCounts} workContracts={workSupplierContracts} showWorks={canUseModuleTwo} canCreate={sessionPermissionSet.has('fornecedores:criar')} onCreate={async (data) => { const supplier = await registryService.createSupplier(String(data.get('nome') ?? ''), String(data.get('telefone') ?? '')); setSupplierRecords(records => [...records, supplier].sort((a,b) => a.name.localeCompare(b.name, 'pt-BR'))); notify('Fornecedor cadastrado com sucesso.', supplier.name); }} />}
+          {activeModule === "Financeiro" && page === "Rateios" && <FinanceRateiosPage />}
         </div></PortfolioOptionsContext.Provider></FilterStateContext.Provider>}
       </div>
     </section>
@@ -1173,7 +1202,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     {selectedContract && <ContractDrawer contract={selectedContract} charges={chargeRecords} onClose={() => setSelectedContract(null)} onCharge={() => { setChargeSourceContract(selectedContract); setSelectedContract(null); setForm("charge"); }} onEdit={canEditContracts && selectedContract.estado === "ativo" ? () => setEditingContract(selectedContract) : undefined} />}
     {editingContract && <ContractEditModal contract={editingContract} onClose={() => setEditingContract(null)} onSave={saveContractEdit} />}
     {registryDetail && <RegistryDetailDrawer detail={registryDetail} properties={propertyRecords} units={unitRecords} contracts={contractRecords} charges={chargeRecords} documents={registryDetail.kind === "tenant" || registryDetail.kind === "unit" ? documentsByOwner[registryDetail.record.id] ?? [] : []} categorizedDocuments={registryDetail.kind === "property" ? categorizedDocumentsByOwner[registryDetail.record.id] ?? createEmptyCategorizedDocuments() : undefined} documentState={registryDocumentsState} onClose={() => { registryDocumentsRequestRef.current++; setRegistryDetail(null); setRegistryDocumentsState("idle"); }} onEdit={registryDetail.kind === "property" && !sessionPermissionSet.has("imoveis:editar") ? undefined : editRegistryDetail} />}
-    {selectedExpense && <ExpenseDrawer expense={selectedExpense} onClose={() => setSelectedExpense(null)} onStatusChange={async (status, paidIso) => {
+    {selectedExpense && <ExpenseDrawer key={[selectedExpense.databaseId, selectedExpense.supplierId, selectedExpense.status, selectedExpense.balance, selectedExpense.paidDate, selectedExpense.paymentHistory?.length ?? 0].join(":")} expense={selectedExpense} supplierOptions={supplierRecords} onSupplierChange={sessionPermissionSet.has("despesas:criar") ? async id => { const saved = await registryService.updateExpenseSupplier(selectedExpense.databaseId, id); setExpenseRecords(records => records.map(record => record.databaseId === saved.databaseId ? saved : record)); setSelectedExpense(saved); notify("Fornecedor da despesa atualizado.", saved.id); } : undefined} canRegisterPayment={sessionPermissionSet.has("despesas:pagar")} canReversePayment={sessionPermissionSet.has("despesas:estornar")} onRegisterPayment={() => setExpensePaymentDialog({ mode: "register", expense: selectedExpense })} onReversePayment={(paymentId, paymentAmount) => setExpensePaymentDialog({ mode: "reverse", expense: selectedExpense, paymentId, paymentAmount })} onClose={() => setSelectedExpense(null)} onStatusChange={async (status, paidIso) => {
       try {
         let saved: Expense;
         if (status === "Pago" && selectedExpense.status !== "Pago") saved = await registryService.payExpense(selectedExpense, paidIso);
@@ -1186,11 +1215,29 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
         notify(error instanceof Error ? error.message : "Não foi possível atualizar a despesa.", "erro");
       }
     }} />}
+    {expensePaymentDialog && <ExpensePaymentDialog key={`${expensePaymentDialog.mode}-${expensePaymentDialog.expense.databaseId}-${expensePaymentDialog.mode === "reverse" ? expensePaymentDialog.paymentId : "new"}`} state={expensePaymentDialog} onClose={() => setExpensePaymentDialog(null)} onRegister={async data => {
+      try {
+        const saved = await registryService.registerExpensePayment(expensePaymentDialog.expense.databaseId, data);
+        setExpenseRecords(records => records.map(record => record.databaseId === saved.databaseId ? saved : record));
+        setSelectedExpense(saved);
+        setExpensePaymentDialog(null);
+        notify("Pagamento registrado com sucesso.", saved.id);
+      } catch (error) { notify(error instanceof Error ? error.message : "Não foi possível registrar o pagamento.", expensePaymentDialog.expense.id); throw error; }
+    }} onReverse={async (reason) => {
+      if (expensePaymentDialog.mode !== "reverse") return;
+      try {
+        const saved = await registryService.reverseExpensePayment(expensePaymentDialog.expense.databaseId, expensePaymentDialog.paymentId, reason);
+        setExpenseRecords(records => records.map(record => record.databaseId === saved.databaseId ? saved : record));
+        setSelectedExpense(saved);
+        setExpensePaymentDialog(null);
+        notify("Pagamento estornado com sucesso.", saved.id);
+      } catch (error) { notify(error instanceof Error ? error.message : "Não foi possível estornar o pagamento.", expensePaymentDialog.expense.id); throw error; }
+    }} />}
     {receiptOpen && selectedCharge && <ReceiptModal charge={selectedCharge} onClose={() => setReceiptOpen(false)} onSave={saveReceipt} />}
     {negotiationOpen && selectedCharge && <NegotiationModal charge={selectedCharge} negotiation={negotiationsByCharge[selectedCharge.id]} onClose={() => setNegotiationOpen(false)} onSave={saveNegotiation} />}
     {reportOpen && <ReportExportModal initialPortfolio={portfolioFilter} portfolioOptions={portfolioRecords} propertyOptions={propertyRecords} tenantOptions={tenantRecords} chargeOptions={chargeRecords} onClose={() => setReportOpen(false)} onExported={(filename) => notify("Relatório contábil gerado e pronto para download.", filename)} />}
     {agencyModalOpen && <AgencyModal agencies={agencyRecords} onClose={() => setAgencyModalOpen(false)} onSave={saveAgency} />}
-    {form && <EntityForm kind={form} portfolio={form === "portfolio" ? editingPortfolio : null} property={form === "property" ? editingProperty : null} unit={form === "unit" ? editingUnit : null} tenant={form === "tenant" ? editingTenant : null} documents={(form === "tenant" && editingTenant) || (form === "unit" && editingUnit) ? documentsByOwner[(editingTenant ?? editingUnit)!.id] ?? [] : []} categorizedDocuments={form === "property" && editingProperty ? categorizedDocumentsByOwner[editingProperty.id] ?? createEmptyCategorizedDocuments() : undefined} chargeSourceContract={form === "charge" ? chargeSourceContract : null} portfolioOptions={portfolioRecords} propertyOptions={propertyRecords} unitOptions={unitRecords} tenantOptions={tenantRecords} agencyOptions={agencyRecords} contractOptions={contractRecords} chargeOptions={chargeRecords} supplierOptions={supplierRecords.map((supplier) => supplier.name)} onClose={() => { setForm(null); setEditingPortfolio(null); setEditingProperty(null); setEditingUnit(null); setEditingTenant(null); setChargeSourceContract(null); }} onSave={saveForm} />}
+    {form && <EntityForm kind={form} portfolio={form === "portfolio" ? editingPortfolio : null} property={form === "property" ? editingProperty : null} unit={form === "unit" ? editingUnit : null} tenant={form === "tenant" ? editingTenant : null} documents={(form === "tenant" && editingTenant) || (form === "unit" && editingUnit) ? documentsByOwner[(editingTenant ?? editingUnit)!.id] ?? [] : []} categorizedDocuments={form === "property" && editingProperty ? categorizedDocumentsByOwner[editingProperty.id] ?? createEmptyCategorizedDocuments() : undefined} chargeSourceContract={form === "charge" ? chargeSourceContract : null} portfolioOptions={portfolioRecords} propertyOptions={propertyRecords} unitOptions={unitRecords} tenantOptions={tenantRecords} agencyOptions={agencyRecords} contractOptions={contractRecords} chargeOptions={chargeRecords} supplierOptions={supplierRecords} onClose={() => { setForm(null); setEditingPortfolio(null); setEditingProperty(null); setEditingUnit(null); setEditingTenant(null); setChargeSourceContract(null); }} onSave={saveForm} />}
     {toast && <SuccessToast message={toast} onClose={dismissToast} />}
   </main></RecordGapsProvider>;
 }
@@ -1199,17 +1246,18 @@ function SidebarGlyph({ name }: { name: string }) {
   const glyphs: Record<string, LucideIcon> = {
     "Operação": ClipboardList, "Estrutura": Landmark, "Locação": KeyRound, "Financeiro": WalletCards,
     "Visão geral": LayoutDashboard, "Carteiras": BriefcaseBusiness, "Imóveis": Building2, "Unidades": DoorOpen,
-    "Locatários": UsersRound, "Contratos": FileSignature, "Cobranças": BadgeDollarSign, "Despesas": ReceiptText,
-    "Obras": ClipboardList, "Cronograma": CalendarClock, "Equipe": UsersRound, "Usuários e permissões": ShieldCheck, "Logs e auditoria": Bug, "Migrações": ArrowRightLeft,
+    "Locatários": UsersRound, "Contratos": FileSignature, "Cobranças": BadgeDollarSign, "Contas a pagar": CalendarClock, "Fornecedores": Handshake, "Fluxo de caixa": ArrowRightLeft, "Rateios": HandCoins,
+    "Obras": ClipboardList, "Cronograma": CalendarClock, "Equipe": UsersRound, "Usuários e permissões": ShieldCheck, "Logs e auditoria": Bug, "Migrações": ArrowRightLeft, "Relatórios e exportações": ArrowDownToLine,
   };
   const Glyph = glyphs[name] ?? FileSignature;
   return <span className="sidebar-glyph sidebar-glyph-lucide" aria-hidden="true"><Glyph strokeWidth={1.8} /></span>;
 }
 
-function ModuleSwitcher({ module, onChange, canUseModuleOne, canUseModuleTwo }: { module: AppModule; onChange: (module: AppModule) => void; canUseModuleOne: boolean; canUseModuleTwo: boolean }) {
+function ModuleSwitcher({ module, onChange, canUseModuleOne, canUseModuleTwo, canUseModuleFinanceiro }: { module: AppModule; onChange: (module: AppModule) => void; canUseModuleOne: boolean; canUseModuleTwo: boolean; canUseModuleFinanceiro: boolean }) {
   const options: Array<{ value: AppModule; label: string; description: string }> = [
     ...(canUseModuleOne ? [{ value: "Módulo 1" as AppModule, label: "Locações", description: "Patrimônio e recebíveis" }] : []),
-    ...(canUseModuleTwo ? [{ value: "Módulo 2" as AppModule, label: "Obras", description: "Planejamento e execução" }] : []),
+    ...(canUseModuleTwo ? [{ value: "Módulo 2" as AppModule, label: "Obras", description: "Gestão de obras" }] : []),
+    ...(canUseModuleFinanceiro ? [{ value: "Financeiro" as AppModule, label: "Financeiro", description: "Contas, despesas e fornecedores" }] : []),
   ];
   const activeIndex = options.findIndex((option) => option.value === module);
   const [open, setOpen] = useState(false);
@@ -1276,28 +1324,29 @@ function ModuleSwitcher({ module, onChange, canUseModuleOne, canUseModuleTwo }: 
     }
   };
 
-  return <div ref={rootRef} className={`module-switcher ${open ? "is-open" : ""}`} data-module={module === "Módulo 1" ? "locacoes" : "obras"}>
+  const moduleIcon = module === "Módulo 1" ? <KeyRound /> : module === "Módulo 2" ? <Building2 /> : <WalletCards />;
+  return <div ref={rootRef} className={`module-switcher ${open ? "is-open" : ""}`} data-module={module === "Módulo 1" ? "locacoes" : module === "Módulo 2" ? "obras" : "financeiro"}>
     <span>Módulo de trabalho</span>
     <div className="module-switcher-field">
-      <span className="module-switcher-mark" aria-hidden="true">{module === "Módulo 1" ? <KeyRound /> : <Building2 />}</span>
+      <span className="module-switcher-mark" aria-hidden="true">{moduleIcon}</span>
       <button type="button" ref={triggerRef} className="module-switcher-trigger" aria-haspopup="listbox" aria-expanded={open} aria-controls="module-switcher-options" onClick={() => open ? setOpen(false) : openMenu()} onKeyDown={handleTriggerKeyDown}>
         <span><strong>{activeOption.label}</strong><small>{activeOption.description}</small></span>
         <ChevronsUpDown className="module-switcher-caret" aria-hidden="true" />
       </button>
-      {open && <div id="module-switcher-options" className="module-switcher-menu" role="listbox" aria-label="Módulo de trabalho">{options.map((option, index) => <button type="button" role="option" key={option.value} ref={(element) => { optionRefs.current[index] = element; }} aria-selected={option.value === module} className={option.value === module ? "active" : highlightedIndex === index ? "highlighted" : ""} onClick={() => chooseOption(option.value)} onKeyDown={(event) => handleOptionKeyDown(event, index)}><span className="module-switcher-option-mark" aria-hidden="true">{option.value === "Módulo 1" ? <KeyRound /> : <Building2 />}</span><span><strong>{option.label}</strong><small>{option.description}</small></span>{option.value === module && <Check aria-hidden="true" />}</button>)}</div>}
+      {open && <div id="module-switcher-options" className="module-switcher-menu" role="listbox" aria-label="Módulo de trabalho">{options.map((option, index) => <button type="button" role="option" key={option.value} ref={(element) => { optionRefs.current[index] = element; }} aria-selected={option.value === module} className={option.value === module ? "active" : highlightedIndex === index ? "highlighted" : ""} onClick={() => chooseOption(option.value)} onKeyDown={(event) => handleOptionKeyDown(event, index)}><span className="module-switcher-option-mark" aria-hidden="true">{option.value === "Módulo 1" ? <KeyRound /> : option.value === "Módulo 2" ? <Building2 /> : <WalletCards />}</span><span><strong>{option.label}</strong><small>{option.description}</small></span>{option.value === module && <Check aria-hidden="true" />}</button>)}</div>}
     </div>
   </div>;
 }
 
-function Sidebar({ session, module, page, attentionCount, pendingUserCount, canViewAdministration, canUseModuleOne, canUseModuleTwo, canViewPage, onModuleChange, onNavigate, onLogout, open, overlay, onClose, collapsed, onExpand, onToggleCollapsed }: { session: SessionInfo; module: AppModule; page: Page; attentionCount: number; pendingUserCount: number; canViewAdministration: boolean; canUseModuleOne: boolean; canUseModuleTwo: boolean; canViewPage: (page: Page, module?: AppModule) => boolean; onModuleChange: (module: AppModule) => void; onNavigate: (page: Page) => void; onLogout: () => void; open: boolean; overlay: boolean; onClose: () => void; collapsed: boolean; onExpand: () => void; onToggleCollapsed: () => void }) {
-  const [openTheme, setOpenTheme] = useState<string | null>("Operação");
+function Sidebar({ session, module, page, attentionCount, pendingUserCount, canViewAdministration, canUseModuleOne, canUseModuleTwo, canUseModuleFinanceiro, canViewPage, onModuleChange, onNavigate, onLogout, open, overlay, onClose, collapsed, onExpand, onToggleCollapsed }: { session: SessionInfo; module: AppModule; page: Page; attentionCount: number; pendingUserCount: number; canViewAdministration: boolean; canUseModuleOne: boolean; canUseModuleTwo: boolean; canUseModuleFinanceiro: boolean; canViewPage: (page: Page, module?: AppModule) => boolean; onModuleChange: (module: AppModule) => void; onNavigate: (page: Page) => void; onLogout: () => void; open: boolean; overlay: boolean; onClose: () => void; collapsed: boolean; onExpand: () => void; onToggleCollapsed: () => void }) {
+  const [openTheme, setOpenTheme] = useState<string | null>(module === "Financeiro" ? "Financeiro" : "Operação");
   const allGroups: Array<{ name: string; description: string; pages: Array<{ name: Page; count?: number }> }> = [
     { name: "Operação", description: "Acompanhamento diário", pages: [{ name: "Visão geral" }] },
     { name: "Estrutura", description: "Cadastros e patrimônio", pages: [{ name: "Carteiras" }, { name: "Imóveis" }, { name: "Unidades" }, { name: "Locatários" }] },
     { name: "Locação", description: "Contratos e recebíveis", pages: [{ name: "Contratos" }, { name: "Cobranças", count: attentionCount }] },
-    { name: "Financeiro", description: "Obrigações financeiras", pages: [{ name: "Despesas" }] },
   ];
-  const groups = allGroups.map(group => ({ ...group, pages: group.pages.filter(entry => canViewPage(entry.name, 'Módulo 1')) })).filter(group => group.pages.length);
+  const groups = (module === 'Módulo 1' ? allGroups : module === 'Financeiro' ? [{ name: "Financeiro", description: "Contas, cadastros e análise", pages: [{ name: "Contas a pagar" as Page }, { name: "Fornecedores" as Page }, { name: "Fluxo de caixa" as Page }, { name: "Rateios" as Page }] }] : [])
+    .map(group => ({ ...group, pages: group.pages.filter(entry => canViewPage(entry.name, module)) })).filter(group => group.pages.length);
   const allWorksItems: Array<{ name: string; description: string; page?: Page }> = [
     { name: "Visão geral", description: "Prioridades, agenda, equipe e financeiro", page: "Visão geral" },
     { name: "Obras", description: "Localizar e abrir cada obra", page: "Obras" },
@@ -1315,10 +1364,10 @@ function Sidebar({ session, module, page, attentionCount, pendingUserCount, canV
           <button type="button" className="sidebar-collapse-button" onClick={onToggleCollapsed} aria-label={compact ? "Expandir navegação" : "Recolher navegação"} title={compact ? "Expandir navegação" : "Recolher navegação"}>{compact ? <PanelLeftOpen aria-hidden="true" /> : <PanelLeftClose aria-hidden="true" />}</button>
           <button type="button" className="sidebar-mobile-close" onClick={onClose} aria-label="Fechar navegação"><X aria-hidden="true" /></button>
         </div>
-        {(canUseModuleOne || canUseModuleTwo) && <ModuleSwitcher module={module} onChange={onModuleChange} canUseModuleOne={canUseModuleOne} canUseModuleTwo={canUseModuleTwo} />}
+        {(canUseModuleOne || canUseModuleTwo || canUseModuleFinanceiro) && <ModuleSwitcher module={module} onChange={onModuleChange} canUseModuleOne={canUseModuleOne} canUseModuleTwo={canUseModuleTwo} canUseModuleFinanceiro={canUseModuleFinanceiro} />}
         <nav aria-label={`Navegação principal do ${module}`}>
           <p className="sidebar-nav-label">Navegação</p>
-          {module === "Módulo 1" ? <div className="theme-list">{groups.map((group, index) => {
+          {module !== "Módulo 2" ? <div className="theme-list">{groups.map((group, index) => {
             const expanded = openTheme === group.name;
             const hasActivePage = group.pages.some((entry) => entry.name === page);
             const regionId = `sidebar-theme-${index}`;
@@ -1333,6 +1382,7 @@ function Sidebar({ session, module, page, attentionCount, pendingUserCount, canV
             const active = entry.page === page || (entry.page === "Obras" && (page === "Nova obra" || page === "Detalhe da obra"));
             return <button type="button" key={entry.name} className={active ? "active" : ""} disabled={!entry.page} aria-current={active ? "page" : undefined} onClick={() => entry.page && onNavigate(entry.page)}><SidebarGlyph name={entry.name} /><span><strong>{entry.name}</strong><small>{entry.description}</small></span>{!entry.page && <b>Em breve</b>}</button>;
           })}</div>}
+          {canViewPage('Relatórios e exportações') && <div className="sidebar-documents"><p className="sidebar-nav-label">Documentos</p>{item('Relatórios e exportações')}</div>}
           {canViewAdministration && <div className="sidebar-administration"><p className="sidebar-nav-label">Administração</p>{canViewPage('Usuários e permissões') && item("Usuários e permissões", pendingUserCount || undefined)}{canViewPage('Logs e auditoria') && item("Logs e auditoria")}{canViewPage('Migrações') && item("Migrações")}</div>}
         </nav>
       </div>
@@ -1468,10 +1518,9 @@ function WorkAttentionIcon({ kind }: { kind: WorkAttention["kind"] }) {
 }
 
 function workAttentionDestination(kind: WorkAttention["kind"]): { tab: WorkDetailTab; label: string } {
-  if (kind === "schedule") return { tab: "Planejamento", label: "Abrir planejamento" };
-  if (kind === "update") return { tab: "Resumo", label: "Ver pendências" };
+  if (kind === "schedule" || kind === "update") return { tab: "Pagamentos", label: "Abrir obra" };
   if (kind === "supplier") return { tab: "Fornecedores", label: "Ver fornecedores" };
-  return { tab: "Financeiro", label: "Abrir financeiro" };
+  return { tab: "Pagamentos", label: "Abrir pagamentos" };
 }
 
 function WorksDashboardPage({ works, costsByWorkId, panel, onNewWork, onOpenWork, onNavigate }: { works: WorkRecord[]; costsByWorkId: Record<string, WorkCostSummary>; panel: WorkPanelRecord; onNewWork: () => void; onOpenWork: (work: WorkRecord, initialTab?: WorkDetailTab) => void; onNavigate: (page: Page) => void }) {
@@ -1592,7 +1641,7 @@ function WorksDashboardPage({ works, costsByWorkId, panel, onNewWork, onOpenWork
         <header><div><p className="eyebrow">Próximas datas</p><h2 id="works-commitments-title">Agenda das obras</h2></div></header>
         {commitments.length > 0 ? <div className="works-commitments-list">{commitments.slice(0, 5).map((commitment) => {
           const work = works.find((record) => record.id === commitment.workId);
-          return <button type="button" key={commitment.id} onClick={() => work && onOpenWork(work, "Planejamento")} aria-label={`${commitment.title}. Abrir planejamento da obra ${commitment.workId}`}><time dateTime={commitment.dateIso}><strong>{commitment.day}</strong><small>{commitment.month}</small></time><span><strong>{commitment.title}</strong><small>{commitment.description}</small><em className={`commitment-${commitment.status === "Atrasado" ? "danger" : commitment.status === "Hoje" ? "today" : "next"}`}>{commitment.status}</em></span><ArrowRight aria-hidden="true" /></button>;
+          return <button type="button" key={commitment.id} onClick={() => work && onOpenWork(work)} aria-label={`${commitment.title}. Abrir obra ${commitment.workId}`}><time dateTime={commitment.dateIso}><strong>{commitment.day}</strong><small>{commitment.month}</small></time><span><strong>{commitment.title}</strong><small>{commitment.description}</small><em className={`commitment-${commitment.status === "Atrasado" ? "danger" : commitment.status === "Hoje" ? "today" : "next"}`}>{commitment.status}</em></span><ArrowRight aria-hidden="true" /></button>;
         })}</div> : <CompactEmptyState mark="00" title="Sem compromissos neste período" description="As próximas atividades das obras aparecerão aqui." />}
       </aside>
     </section>
@@ -1744,71 +1793,37 @@ function WorksListPage({ works, costsByWorkId, onNewWork, onEditWork, onOpenWork
   </div>;
 }
 
-function WorkDetailStatusBadge({ status }: { status: WorkActivityStatus }) {
-  const slug = status.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, "-");
-  return <span className={`work-activity-status work-activity-${slug}`}><i aria-hidden="true" />{status}</span>;
-}
-
-function WorkActivityActions({ activity, onComplete, onBlock, onReprogram }: { activity: WorkActivity; onComplete: () => void; onBlock: () => void; onReprogram: () => void }) {
-  const [open, setOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const canComplete = activity.status !== "Conclu\u00edda";
-  const canBlock = activity.status !== "Conclu\u00edda" && activity.status !== "Bloqueada";
-  useEffect(() => {
-    if (!open) return;
-    const menu = menuRef.current;
-    const closeOnOutside = (event: PointerEvent) => { if (menu && !menu.contains(event.target as Node)) setOpen(false); };
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key !== "Escape") return; setOpen(false); menu?.querySelector<HTMLElement>(":scope > button")?.focus(); };
-    window.requestAnimationFrame(() => menu?.querySelector<HTMLElement>("[role='menuitem']")?.focus());
-    document.addEventListener("pointerdown", closeOnOutside);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => { document.removeEventListener("pointerdown", closeOnOutside); document.removeEventListener("keydown", closeOnEscape); };
-  }, [open]);
-  const run = (fn: () => void) => { setOpen(false); fn(); };
-  if (!canComplete) return <div className="work-planning-actions"><button type="button" className="work-planning-action-reprogram" onClick={onReprogram} title="Reprogramar atividade"><CalendarClock aria-hidden="true" /><span>Reprogramar</span></button></div>;
-  return <div className="work-planning-actions">
-    <button type="button" className="work-planning-action-complete" onClick={onComplete} title="Concluir atividade"><Check aria-hidden="true" /><span>Concluir</span></button>
-    <div className="work-planning-action-menu" ref={menuRef}>
-      <button type="button" className="work-planning-action-more" aria-haspopup="menu" aria-expanded={open} aria-label={`Mais a\u00e7\u00f5es de ${activity.title}`} onClick={() => setOpen((current) => !current)}><MoreHorizontal aria-hidden="true" /></button>
-      {open && <div role="menu">{canBlock && <button type="button" role="menuitem" onClick={() => run(onBlock)}><TriangleAlert aria-hidden="true" />Bloquear atividade</button>}<button type="button" role="menuitem" onClick={() => run(onReprogram)}><CalendarClock aria-hidden="true" />Reprogramar</button></div>}
-    </div>
-  </div>;
-}
-
 function WorkFinancialStatusBadge({ status }: { status: WorkFinancialEntry["status"] }) {
   const slug = status.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, "-");
   return <span className={`work-financial-status work-financial-${slug}`}>{status}</span>;
 }
 
-function formatWorkDetailDateTime(value: string) {
-  const date = new Date(value);
-  return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(date).replace(".", "");
-}
-
 type WorkDetailProps = {
-  work: WorkRecord; initialTab: WorkDetailTab;
+  work: WorkRecord; initialTab: WorkDetailTab; permissions: string[];
   initialTeam: WorkTeamAllocation[]; onTeamChange: (team: WorkTeamAllocation[]) => void;
-  suppliers: WorkSupplier[]; onSuppliersChange: (suppliers: WorkSupplier[]) => void;
+  canEditSupplier?: boolean; suppliers: WorkSupplier[]; supplierOptions: SupplierRecord[]; onSuppliersChange: (suppliers: WorkSupplier[]) => void;
   finance?: WorkFinanceRecord; onFinanceChange: (finance: WorkFinanceRecord) => void;
   financialEntries: WorkFinancialEntry[]; onFinancialEntriesChange: (entries: WorkFinancialEntry[]) => void;
-  initialJournal: WorkJournalEntry[]; onJournalChange: (entries: WorkJournalEntry[]) => void;
-  initialPendingItems: WorkPendingItem[]; onPendingItemsChange: (items: WorkPendingItem[]) => void;
-  onBack: () => void; onEdit: () => void; onUpdateWork: (work: WorkRecord, message: string) => void;
+  onBack: () => void; onEdit: () => void;
   onTransition: (status: WorkStatus, motivo?: string) => Promise<boolean>;
   professionals: ProfessionalRecord[]; onNotify: (message: string, reference: string) => void;
 };
-function WorkDetailPage({ work, initialTab, initialTeam, onTeamChange, suppliers, onSuppliersChange,
+function WorkDetailPage({ canEditSupplier, permissions, work, initialTab, initialTeam, onTeamChange, suppliers, supplierOptions, onSuppliersChange,
   finance: initialFinance,
   onFinanceChange, financialEntries: initialFinancialEntries, onFinancialEntriesChange,
-  initialJournal, onJournalChange, initialPendingItems, onPendingItemsChange, onBack, onEdit,
-  onUpdateWork, onTransition, professionals, onNotify }: WorkDetailProps) {
+  onBack, onEdit, onTransition, professionals, onNotify }: WorkDetailProps) {
   const [tab, setTab] = useState<WorkDetailTab>(initialTab);
-  const [actionsOpen, setActionsOpen] = useState(false);
-  const actionsMenuRef = useRef<HTMLDivElement>(null);
+  const [dataOpen, setDataOpen] = useState(false);
+  const [cashOpen, setCashOpen] = useState(false);
+  const [supplierFilter, setSupplierFilter] = useState("");
+  const [contractsLoading, setContractsLoading] = useState(Boolean(work.databaseId));
+  const [contractsError, setContractsError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const canEdit = permissions.includes("obras:editar");
+  const canPay = permissions.includes("despesas:pagar");
   const [action, setAction] = useState<WorkDetailAction>(null);
   const [confirmPrompt, setConfirmPrompt] = useState<ConfirmPrompt | null>(null);
   // Abas do detalhe carregam da API por obraId (inclui sócios/aportes do Grupo 9).
-  const [activities, setActivities] = useState<WorkActivity[]>([]);
   const [partners, setPartners] = useState<WorkPartner[]>([]);
   const [contributions, setContributions] = useState<WorkContribution[]>([]);
   const [team, setTeam] = useState<WorkTeamAllocation[]>(initialTeam);
@@ -1816,34 +1831,23 @@ function WorkDetailPage({ work, initialTab, initialTeam, onTeamChange, suppliers
   const [finance, setFinance] = useState<WorkFinanceRecord | null>(initialFinance ?? null);
   const [group10Error, setGroup10Error] = useState<string | null>(null);
   const [financeLoading, setFinanceLoading] = useState(Boolean(work.databaseId && !initialFinance));
-  const [journalLoading, setJournalLoading] = useState(Boolean(work.databaseId));
-  const [pendingLoading, setPendingLoading] = useState(Boolean(work.databaseId));
-  const [contributionRequest, setContributionRequest] = useState(0);
-  const [journal, setJournal] = useState<WorkJournalEntry[]>(initialJournal);
-  const [pendingItems, setPendingItems] = useState<WorkPendingItem[]>(initialPendingItems);
   useEffect(() => {
     if (!work.databaseId) return;
     let alive = true;
     const obraId = work.databaseId;
-    void registryService.listActivities(obraId).then((rows) => { if (alive) setActivities(rows); }).catch((error) => { reportClientError(error, 'FRONTEND_WORK_RESOURCE_LOAD_FAILED', { resource: 'activities', obraId }); if (alive) setActivities([]); });
     void registryService.listTeam(obraId).then((rows) => { if (alive) { setTeam(rows); onTeamChange(rows); } }).catch((error) => reportClientError(error, 'FRONTEND_WORK_RESOURCE_LOAD_FAILED', { resource: 'team', obraId }));
-    void registryService.listWorkContracts(obraId).then((rows) => { if (alive) onSuppliersChange(rows); }).catch((error) => reportClientError(error, 'FRONTEND_WORK_RESOURCE_LOAD_FAILED', { resource: 'contracts', obraId }));
-    void registryService.listWorkPartners(obraId).then((rows) => { if (alive) setPartners(rows); }).catch((error) => reportClientError(error, 'FRONTEND_WORK_RESOURCE_LOAD_FAILED', { resource: 'partners', obraId }));
-    void registryService.listWorkContributions(obraId).then((rows) => { if (alive) setContributions(rows); }).catch((error) => reportClientError(error, 'FRONTEND_WORK_RESOURCE_LOAD_FAILED', { resource: 'contributions', obraId }));
-    void registryService.getWorkFinance(obraId).then((result) => { if (alive) { setFinance(result); setFinancialEntries(result.entries); onFinanceChange(result); onFinancialEntriesChange(result.entries); } }).catch((error) => { if (alive) setGroup10Error(error instanceof Error ? error.message : 'Não foi possível carregar o financeiro.'); }).finally(() => { if (alive) setFinanceLoading(false); });
-    void registryService.listWorkJournal(obraId).then((rows) => { if (alive) { setJournal(rows); onJournalChange(rows); } }).catch((error) => { if (alive) setGroup10Error(error instanceof Error ? error.message : 'Não foi possível carregar o diário.'); }).finally(() => { if (alive) setJournalLoading(false); });
-    void registryService.listWorkPending(obraId).then((rows) => { if (alive) { setPendingItems(rows); onPendingItemsChange(rows); } }).catch((error) => { if (alive) setGroup10Error(error instanceof Error ? error.message : 'Não foi possível carregar as pendências.'); }).finally(() => { if (alive) setPendingLoading(false); });
+    void registryService.listWorkContracts(obraId).then(rows => { if (alive) { onSuppliersChange(rows); setContractsError(null); } }).catch(error => { if (alive) setContractsError(error instanceof Error ? error.message : 'Não foi possível carregar as despesas.'); }).finally(() => { if (alive) setContractsLoading(false); });
+    if (permissions.includes("socios:ler")) void registryService.listWorkPartners(obraId).then((rows) => { if (alive) setPartners(rows); }).catch((error) => reportClientError(error, 'FRONTEND_WORK_RESOURCE_LOAD_FAILED', { resource: 'partners', obraId }));
+    if (permissions.includes("aportes:ler")) void registryService.listWorkContributions(obraId).then((rows) => { if (alive) setContributions(rows); }).catch((error) => reportClientError(error, 'FRONTEND_WORK_RESOURCE_LOAD_FAILED', { resource: 'contributions', obraId }));
+    void registryService.getWorkFinance(obraId).then((result) => { if (alive) { setGroup10Error(null); setFinance(result); setFinancialEntries(result.entries); onFinanceChange(result); onFinancialEntriesChange(result.entries); } }).catch((error) => { if (alive) setGroup10Error(error instanceof Error ? error.message : 'Não foi possível carregar o financeiro.'); }).finally(() => { if (alive) setFinanceLoading(false); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [work.databaseId]);
+  }, [work.databaseId, reload]);
   const tabs: Array<{ name: WorkDetailTab; icon: LucideIcon }> = [
-    { name: "Resumo", icon: LayoutDashboard },
-    { name: "Planejamento", icon: ClipboardList },
-    { name: "Equipe", icon: UsersRound },
+    { name: "Pagamentos", icon: WalletCards },
     { name: "Fornecedores", icon: Handshake },
-    { name: "Sócios", icon: BriefcaseBusiness },
-    { name: "Financeiro", icon: WalletCards },
-    { name: "Diário e arquivos", icon: FileSignature },
+    { name: "Sócios e aportes", icon: BriefcaseBusiness },
+    { name: "Equipe", icon: UsersRound },
   ];
   const changeTab = (nextTab: WorkDetailTab) => {
     setTab(nextTab);
@@ -1853,25 +1857,8 @@ function WorkDetailPage({ work, initialTab, initialTeam, onTeamChange, suppliers
       window.scrollTo({ top: Math.max(0, tabsElement.getBoundingClientRect().top + window.scrollY - 76), behavior: "auto" });
     });
   };
-  const requestContribution = () => {
-    setContributionRequest((current) => current + 1);
-    changeTab("Sócios");
-  };
-  const completedActivities = activities.filter((activity) => activity.status === "Concluída").length;
-  const activityProgress = activities.length ? Math.round((completedActivities / activities.length) * 100) : work.progress;
-  const blockedActivities = activities.filter((activity) => activity.status === "Bloqueada");
-  const { teamCost, supplierContracted, supplierPaid, supplierPending, totalCommitted, contributionsReceived, cashAdjustments, availableCash } = finance ?? EMPTY_WORK_COSTS;
+  const { teamCost, totalCommitted } = finance ?? EMPTY_WORK_COSTS;
   const partnerDistribution = participationTotal(partners);
-  const totalPaidCosts = supplierPaid;
-  const supplierPaidRatio = supplierContracted > 0 ? Math.round((supplierPaid / supplierContracted) * 100) : 0;
-  const openSupplierContracts = suppliers.filter((supplier) => supplier.status !== "Quitado");
-  const nextSupplierDue = [...openSupplierContracts].sort((a, b) => a.dueDateIso.localeCompare(b.dueDateIso))[0];
-  const financeHasOutlook = supplierPending > 0;
-  const nextActivity = activities.find((activity) => activity.status === "Em andamento") ?? activities.find((activity) => activity.status === "Não iniciada" || activity.status === "Bloqueada");
-  const displayPendingItems = [
-    ...pendingItems,
-    ...blockedActivities.filter((activity) => !pendingItems.some((item) => item.id === `BLOCK-${activity.id}`)).map((activity) => ({ id: `BLOCK-${activity.id}`, databaseId: undefined, title: "Atividade bloqueada", description: `${activity.title}${activity.blockedReason ? ` · ${activity.blockedReason}` : ""}`, tone: "danger" as const })),
-  ];
 
   useEffect(() => {
     const activeButton = document.querySelector<HTMLElement>(".work-detail-tabs button.active");
@@ -1894,32 +1881,6 @@ function WorkDetailPage({ work, initialTab, initialTeam, onTeamChange, suppliers
     };
   }, []);
 
-  useEffect(() => {
-    if (!actionsOpen) return;
-    const menu = actionsMenuRef.current;
-    const closeOnOutsideClick = (event: PointerEvent) => {
-      if (menu && !menu.contains(event.target as Node)) setActionsOpen(false);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setActionsOpen(false);
-      menu?.querySelector<HTMLElement>(":scope > button")?.focus();
-    };
-    window.requestAnimationFrame(() => menu?.querySelector<HTMLElement>("[role='menuitem']")?.focus());
-    document.addEventListener("pointerdown", closeOnOutsideClick);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOnOutsideClick);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [actionsOpen]);
-
-  const journalFileCount = journal.reduce((total, entry) => total + entry.files.length, 0);
-  const refreshJournal = async () => {
-    if (!work.databaseId) return;
-    const rows = await registryService.listWorkJournal(work.databaseId);
-    setJournal(rows); onJournalChange(rows);
-  };
   const refreshFinance = async () => {
     if (!work.databaseId) return;
     const result = await registryService.getWorkFinance(work.databaseId);
@@ -1931,11 +1892,8 @@ function WorkDetailPage({ work, initialTab, initialTeam, onTeamChange, suppliers
       setGroup10Error('A situação não foi alterada. Consulte o aviso de erro e tente novamente.');
       return;
     }
-    await refreshJournal().catch(() => setGroup10Error('Situação alterada, mas não foi possível recarregar o diário.'));
-    setActionsOpen(false);
   };
   const updateWorkStatus = (status: WorkStatus) => {
-    setActionsOpen(false);
     if (status === "Concluída" || status === "Cancelada") {
       setConfirmPrompt({
         title: status === "Concluída" ? "Concluir esta obra?" : "Cancelar esta obra?",
@@ -1950,17 +1908,6 @@ function WorkDetailPage({ work, initialTab, initialTeam, onTeamChange, suppliers
       return;
     }
     applyWorkStatus(status);
-  };
-  const completeActivity = async (activity: WorkActivity) => {
-    if (!work.databaseId || !activity.databaseId) return;
-    try {
-      const bundle = await registryService.completeActivity(work.databaseId, activity.databaseId);
-      setActivities(bundle.activities);
-      onUpdateWork(bundle.work, "Atividade concluída e progresso recalculado.");
-      await refreshJournal().catch(() => setGroup10Error('Atividade concluída, mas não foi possível recarregar o diário.'));
-    } catch (error) {
-      onNotify(error instanceof Error ? error.message : "Não foi possível concluir a atividade.", activity.id);
-    }
   };
   const removeTeamMember = (allocation: WorkTeamAllocation) => {
     setConfirmPrompt({
@@ -1990,23 +1937,6 @@ function WorkDetailPage({ work, initialTab, initialTeam, onTeamChange, suppliers
     setContributions(await registryService.registerContributionPayment(work.databaseId, data.aporteId, data.cotaId, { amount: data.amount, dateIso: data.dateIso, note: data.note }));
     await refreshFinance().catch((error) => reportClientError(error, 'FRONTEND_BACKGROUND_REFRESH_FAILED', { resource: 'work-finance', obraId: work.databaseId }));
   };
-  const resolveWorkPendingItem = async (item: WorkPendingItem) => {
-    if (!work.databaseId || !item.databaseId) return;
-    try {
-      const rows = await registryService.resolveWorkPending(work.databaseId, item.databaseId);
-      setPendingItems(rows); onPendingItemsChange(rows);
-      await refreshJournal().catch(() => setGroup10Error('Pendência resolvida, mas não foi possível recarregar o diário.'));
-      onNotify('Pendência resolvida e registrada no diário.', item.id);
-    } catch (error) { setGroup10Error(error instanceof Error ? error.message : 'Não foi possível resolver a pendência.'); }
-  };
-  const attachJournalFile = async (entry: WorkJournalEntry, file: File) => {
-    if (!work.databaseId || !entry.databaseId) return;
-    try {
-      await registryService.uploadWorkJournalFile(work.databaseId, entry.databaseId, file);
-      await refreshJournal().catch(() => setGroup10Error('Arquivo anexado, mas não foi possível recarregar o diário.'));
-      onNotify('Arquivo anexado ao registro do diário.', entry.id);
-    } catch (error) { setGroup10Error(error instanceof Error ? error.message : 'Não foi possível anexar o arquivo.'); }
-  };
   const requestAdjustmentReversal = (entry: WorkFinancialEntry) => {
     if (!work.databaseId || !entry.databaseId || !entry.canReverse) return;
     setConfirmPrompt({
@@ -2017,7 +1947,6 @@ function WorkDetailPage({ work, initialTab, initialTeam, onTeamChange, suppliers
         try {
           const result = await registryService.reverseCashAdjustment(work.databaseId!, entry.databaseId!, 'Estorno confirmado no financeiro da obra.');
           setFinance(result); setFinancialEntries(result.entries); onFinanceChange(result); onFinancialEntriesChange(result.entries);
-          await refreshJournal().catch(() => setGroup10Error('Estorno salvo, mas não foi possível recarregar o diário.'));
           onNotify('Ajuste estornado.', entry.id);
         } catch (error) { setGroup10Error(error instanceof Error ? error.message : 'Não foi possível estornar o ajuste.'); }
       },
@@ -2027,38 +1956,6 @@ function WorkDetailPage({ work, initialTab, initialTeam, onTeamChange, suppliers
     setGroup10Error(null);
     const value = (name: string) => String(formData.get(name) ?? "").trim();
     const amount = (name: string) => Number(formData.get(name) ?? 0);
-    if (submittedAction.type === "update") {
-      if (!work.databaseId) { setGroup10Error('Salve a obra antes de registrar o diário.'); return; }
-      try {
-        await registryService.createWorkJournal(work.databaseId, {
-          kind: value('kind') as WorkJournalEntry['kind'], title: value('title'), description: value('description'),
-          progress: amount('progress'), nextActivity: value('nextActivity'),
-          files: formData.getAll('uploadFiles').filter((item): item is File => item instanceof File),
-        });
-      } catch (error) {
-        if (error instanceof PartialJournalUploadError) {
-          await refreshJournal().catch((refreshError) => reportClientError(refreshError, 'FRONTEND_BACKGROUND_REFRESH_FAILED', { resource: 'journal', obraId: work.databaseId }));
-          const nextPending = await registryService.listWorkPending(work.databaseId).catch((refreshError) => { reportClientError(refreshError, 'FRONTEND_BACKGROUND_REFRESH_FAILED', { resource: 'pending', obraId: work.databaseId }); return pendingItems; });
-          setPendingItems(nextPending); onPendingItemsChange(nextPending);
-          const saved = await registryService.getWork(work.databaseId).catch((refreshError) => { reportClientError(refreshError, 'FRONTEND_BACKGROUND_REFRESH_FAILED', { resource: 'work', obraId: work.databaseId }); return work; });
-          onUpdateWork(saved, error.message);
-          setGroup10Error(error.message); setAction(null); return;
-        }
-        setGroup10Error(error instanceof Error ? error.message : 'Não foi possível salvar o diário.'); return;
-      }
-      await refreshJournal().catch(() => setGroup10Error('Registro salvo, mas não foi possível recarregar o diário.'));
-      const nextPending = await registryService.listWorkPending(work.databaseId).catch((refreshError) => { reportClientError(refreshError, 'FRONTEND_BACKGROUND_REFRESH_FAILED', { resource: 'pending', obraId: work.databaseId }); return pendingItems; });
-      setPendingItems(nextPending); onPendingItemsChange(nextPending);
-      const saved = await registryService.getWork(work.databaseId).catch((refreshError) => { reportClientError(refreshError, 'FRONTEND_BACKGROUND_REFRESH_FAILED', { resource: 'work', obraId: work.databaseId }); return work; });
-      onUpdateWork(saved, 'Registro salvo no diário da obra.');
-    }
-    if (submittedAction.type === "activity" && work.databaseId) {
-      try {
-        const bundle = await registryService.createActivity(work.databaseId, { stage: value("stage"), manager: value("manager"), title: value("title"), startDateIso: value("startDateIso"), endDateIso: value("endDateIso") }, professionals);
-        setActivities(bundle.activities);
-        onUpdateWork(bundle.work, "Atividade adicionada ao planejamento.");
-      } catch (error) { setGroup10Error(error instanceof Error ? error.message : 'Não foi possível adicionar a atividade.'); return; }
-    }
     if (submittedAction.type === "team" && work.databaseId) {
       try {
         const nextTeam = await registryService.createAllocation(work.databaseId, { name: value("name"), role: value("role"), startDateIso: value("startDateIso"), endDateIso: value("endDateIso"), workMode: value("workMode"), quantity: amount("quantity"), unitRate: amount("unitRate") }, professionals);
@@ -2075,131 +1972,56 @@ function WorkDetailPage({ work, initialTab, initialTeam, onTeamChange, suppliers
         setFinance(result); setFinancialEntries(result.entries); onFinanceChange(result); onFinancialEntriesChange(result.entries);
         onNotify('Ajuste de caixa registrado.', result.entries[0]?.id ?? work.id);
       } catch (error) { setGroup10Error(error instanceof Error ? error.message : 'Não foi possível registrar o ajuste.'); return; }
-      await refreshJournal().catch(() => setGroup10Error('Ajuste salvo, mas não foi possível recarregar o diário.'));
-    }
-    if (submittedAction.type === "block" && work.databaseId && submittedAction.activity.databaseId) {
-      try {
-        const bundle = await registryService.blockActivity(work.databaseId, submittedAction.activity.databaseId, value("reason"));
-        setActivities(bundle.activities);
-        await refreshJournal().catch(() => setGroup10Error('Bloqueio salvo, mas não foi possível recarregar o diário.'));
-        onNotify("Bloqueio registrado no planejamento.", submittedAction.activity.id);
-      } catch (error) { setGroup10Error(error instanceof Error ? error.message : 'Não foi possível bloquear a atividade.'); return; }
-    }
-    if (submittedAction.type === "reprogram" && work.databaseId && submittedAction.activity.databaseId) {
-      try {
-        const bundle = await registryService.reprogramActivity(work.databaseId, submittedAction.activity.databaseId, value("endDateIso"), value("reason"));
-        setActivities(bundle.activities);
-        await refreshJournal().catch(() => setGroup10Error('Reprogramação salva, mas não foi possível recarregar o diário.'));
-        onNotify("Nova data registrada no planejamento.", submittedAction.activity.id);
-      } catch (error) { setGroup10Error(error instanceof Error ? error.message : 'Não foi possível reprogramar a atividade.'); return; }
     }
     setAction(null);
   };
 
   return <>
-    <div className="work-detail-page">
+    <div className="work-detail-page wo-page">
       <MissingDataNotice entidade="obras" id={work.databaseId} editHint="Use “Editar obra” para completar os dados; o aviso some sozinho quando o campo é preenchido." />
-      <section className="work-detail-hero" aria-labelledby="work-detail-title">
-        <div className="work-detail-hero-cover">
-          <img src={propertyCoverImagesByName[work.property] ?? fallbackPropertyCover} alt={`Fachada de ${work.property}`} width="720" height="640" />
-          <span className="work-detail-hero-cover-shade" aria-hidden="true" />
-          <span className="work-detail-hero-cover-copy"><small>Local da intervenção</small><strong>{work.property}</strong><em>{work.unit ?? "Toda a área do imóvel"}</em></span>
-        </div>
-        <button type="button" className="work-detail-back" onClick={onBack}><ArrowRight aria-hidden="true" />Todas as obras</button>
-        <div className="work-detail-title"><p className="eyebrow">{work.id} · {work.interventionType ?? "Obra"}</p><div><h1 id="work-detail-title">{work.title}</h1><WorkStatusBadge status={work.status} /></div><p><ClipboardList aria-hidden="true" />Próximo marco: <strong>{work.nextActivity}</strong></p></div>
-        <div className="work-detail-actions"><button type="button" className="primary-button button-with-icon" onClick={() => setAction({ type: "update" })}><Plus aria-hidden="true" /><span className="work-update-label">Registrar atualização</span></button><div className="work-detail-actions-menu" ref={actionsMenuRef}><button type="button" className="secondary-button" aria-label="Mais ações da obra" aria-expanded={actionsOpen} onClick={() => setActionsOpen((current) => !current)}><MoreHorizontal aria-hidden="true" /><span>Mais ações</span></button>{actionsOpen && <div role="menu"><span role="presentation">Cadastro</span><button type="button" role="menuitem" onClick={() => { setActionsOpen(false); onEdit(); }}><PencilLine aria-hidden="true" />Editar cadastro</button>{work.status !== "Concluída" && work.status !== "Cancelada" && <span role="presentation">Situação da obra</span>}{work.status === "Planejada" ? <button type="button" role="menuitem" onClick={() => updateWorkStatus("Em andamento")}><Play aria-hidden="true" />Iniciar obra</button> : work.status === "Pausada" ? <button type="button" role="menuitem" onClick={() => updateWorkStatus("Em andamento")}><Play aria-hidden="true" />Retomar obra</button> : work.status === "Em andamento" ? <button type="button" role="menuitem" onClick={() => updateWorkStatus("Pausada")}><Pause aria-hidden="true" />Pausar obra</button> : null}{work.status !== "Concluída" && work.status !== "Cancelada" && <button type="button" role="menuitem" onClick={() => updateWorkStatus("Concluída")}><CircleCheck aria-hidden="true" />Concluir obra</button>}{work.status !== "Cancelada" && work.status !== "Concluída" && <button type="button" role="menuitem" className="danger" onClick={() => updateWorkStatus("Cancelada")}><Ban aria-hidden="true" />Cancelar obra</button>}</div>}</div></div>
-        <dl className="work-detail-hero-metrics">
-          <div><dt>Progresso</dt><dd>{work.progress}%</dd><i><b style={{ width: `${work.progress}%` }} /></i></div>
-          <div><dt>Prazo final</dt><dd>{work.endLabel}</dd><small className={`work-risk work-risk-${work.risk === "Em atraso" ? "danger" : work.risk === "Atenção" ? "warning" : "ok"}`}>{work.risk}</small></div>
-          <div><dt>Responsável</dt><dd>{work.manager}</dd><small>{team.length} {team.length === 1 ? "pessoa alocada" : "pessoas alocadas"}</small></div>
-          <div><dt>Custo consolidado</dt><dd>{brl.format(totalCommitted)}</dd><small>Equipe + fornecedores</small></div>
-        </dl>
-      </section>
+      <header className="wo-work-heading"><div><button type="button" className="wo-back wo-link" onClick={onBack}>← Todas as obras</button><h1 id="work-detail-title">{work.title}</h1><p><WorkStatusBadge status={work.status} /><span>{work.id} · {work.property}{work.unit ? ` · ${work.unit}` : ''}</span></p></div><button type="button" className="secondary-button" onClick={() => setDataOpen(true)}>Dados da obra</button></header>
 
-      <nav className="work-detail-tabs" aria-label="Áreas da obra"><div>{tabs.map(({ name, icon: Icon }) => <button type="button" key={name} className={tab === name ? "active" : ""} aria-current={tab === name ? "page" : undefined} onClick={() => changeTab(name)}><Icon aria-hidden="true" /><span>{name}</span>{name === "Planejamento" && blockedActivities.length > 0 ? <b>{blockedActivities.length}</b> : name === "Resumo" && displayPendingItems.length > 0 ? <b>{displayPendingItems.length}</b> : name === "Sócios" && partnerDistribution !== 100 ? <b>!</b> : null}</button>)}</div></nav>
+      <nav className="work-detail-tabs" aria-label="Áreas da obra"><div>{tabs.filter(item => item.name !== "Sócios e aportes" || (permissions.includes("socios:ler") && permissions.includes("aportes:ler"))).map(({ name, icon: Icon }) => <button type="button" key={name} className={tab === name ? "active" : ""} aria-current={tab === name ? "page" : undefined} onClick={() => changeTab(name)}><Icon aria-hidden="true" /><span>{name}</span>{name === "Sócios e aportes" && partnerDistribution !== 100 ? <b>!</b> : null}</button>)}</div></nav>
       {group10Error && <p className="work-group10-error" role="alert">{group10Error}<button type="button" onClick={() => setGroup10Error(null)} aria-label="Fechar aviso"><X aria-hidden="true" /></button></p>}
-      {(financeLoading || journalLoading || pendingLoading) && <p className="work-group10-loading" role="status">Carregando financeiro, diário e pendências da obra…</p>}
+      {tab === "Pagamentos" && <WorkFinanceSummary finance={finance} loading={financeLoading} onOpen={() => setCashOpen(true)} />}
 
-      {tab === "Resumo" && <div className="work-detail-summary">
-        <div className="work-detail-summary-col">
-          <section className="work-detail-decision-card" aria-labelledby="work-next-decision-title"><header><div><p className="eyebrow">Próxima atividade</p><h2 id="work-next-decision-title">{nextActivity?.title ?? "Planejamento concluído"}</h2></div><CalendarClock aria-hidden="true" /></header><div className="work-detail-decision-progress"><span className="work-detail-progress-ring" style={{ "--work-progress": `${work.progress * 3.6}deg` } as CSSProperties}><strong>{work.progress}%</strong><small>concluído</small></span><div><span>Prazo da atividade</span><strong>{nextActivity ? `${formatExpenseDate(nextActivity.startDateIso)} — ${formatExpenseDate(nextActivity.endDateIso)}` : "Sem próxima atividade"}</strong><small>{nextActivity?.manager ?? work.manager}</small>{nextActivity && <WorkDetailStatusBadge status={nextActivity.status} />}</div></div><footer><button type="button" onClick={() => changeTab("Planejamento")}><ClipboardList aria-hidden="true" />Abrir planejamento</button><button type="button" onClick={() => changeTab("Fornecedores")}><Handshake aria-hidden="true" />Ver fornecedores</button><button type="button" onClick={requestContribution}><WalletCards aria-hidden="true" />Solicitar aporte</button></footer></section>
-          <section className="work-detail-pending-card" aria-labelledby="work-pending-title"><header><div><p className="eyebrow">Atenção</p><h2 id="work-pending-title">Pendências e decisões</h2></div><b>{displayPendingItems.length}</b></header>{displayPendingItems.length ? <div>{displayPendingItems.map((item) => <article key={item.id} className={`work-detail-pending-${item.tone}`}><TriangleAlert aria-hidden="true" /><span><strong>{item.title}</strong><small>{item.description}</small></span>{pendingItems.some((pending) => pending.databaseId === item.databaseId && Boolean(item.databaseId)) && <button type="button" onClick={() => void resolveWorkPendingItem(item)} aria-label={`Resolver ${item.title}`}><Check aria-hidden="true" /><span>Resolver</span></button>}</article>)}</div> : <CompactEmptyState mark="✓" tone="success" title="Nenhuma pendência aberta" description="A obra não possui bloqueios ou decisões aguardando ação." />}</section>
-        </div>
-        <div className="work-detail-summary-col">
-          <section className="work-detail-finance-card" aria-labelledby="work-summary-finance-title"><header><div><p className="eyebrow">Financeiro</p><h2 id="work-summary-finance-title">Posição da obra</h2></div><WalletCards aria-hidden="true" /></header><dl><div><dt>Custo com equipe</dt><dd>{brl.format(teamCost)}</dd></div><div><dt>Custo com fornecedores</dt><dd>{brl.format(supplierContracted)}</dd></div><div><dt>Custos pagos</dt><dd>{brl.format(totalPaidCosts)}</dd></div><div><dt>Caixa disponível</dt><dd className={availableCash < 0 ? "negative" : ""}>{brl.format(availableCash)}</dd></div></dl><div className="work-detail-finance-usage"><span><small>Fornecedores pagos</small><strong>{supplierPaidRatio}%</strong></span><i role="progressbar" aria-valuenow={supplierPaidRatio} aria-valuemin={0} aria-valuemax={100} aria-label={`${supplierPaidRatio}% dos valores de fornecedores foram pagos`}><b style={{ width: `${supplierPaidRatio}%` }} /></i></div><button type="button" onClick={() => changeTab("Financeiro")}>Ver financeiro completo<ArrowRight aria-hidden="true" /></button></section>
-          <section className="work-detail-team-card" aria-labelledby="work-summary-team-title"><header><div><p className="eyebrow">Responsáveis</p><h2 id="work-summary-team-title">Equipe principal</h2></div><button type="button" onClick={() => changeTab("Equipe")}>Ver equipe</button></header><div>{team.slice(0, 4).map((member) => <article key={member.id}><span>{member.name.split(" ").slice(0, 2).map((name) => name[0]).join("")}</span><div><strong>{member.name}</strong><small>{member.role}</small></div><em>{member.activityIds.length} atividades</em></article>)}</div><footer><span>Custo estimado da mão de obra</span><strong>{brl.format(teamCost)}</strong></footer></section>
-        </div>
-        <section className="work-detail-timeline-card" aria-labelledby="work-summary-history-title"><header><div><p className="eyebrow">Últimos registros</p><h2 id="work-summary-history-title">Atualizações recentes</h2></div><button type="button" onClick={() => changeTab("Diário e arquivos")}>Ver diário</button></header><div>{journal.slice(0, 4).map((entry) => <article key={entry.id}><i aria-hidden="true" className={`journal-${entry.kind.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "")}`} /><div><strong>{entry.title}</strong><p>{entry.description}</p><small>{formatWorkDetailDateTime(entry.dateIso)} · {entry.author}{entry.files.length ? ` · ${entry.files.length} arquivo(s)` : ""}</small></div>{entry.progress !== undefined && <b>{entry.progress}%</b>}</article>)}</div></section>
-      </div>}
-
-      {tab === "Planejamento" && <section className="work-detail-tab-panel work-planning-panel" aria-labelledby="work-planning-title"><header><div><p className="eyebrow">Cronograma desta obra</p><h2 id="work-planning-title">Planejamento</h2><span>O progresso calculado pelas atividades está em <strong>{activityProgress}%</strong>.</span></div><button type="button" className="primary-button button-with-icon" onClick={() => setAction({ type: "activity" })}><Plus aria-hidden="true" />Nova atividade</button></header><div className="work-planning-stages">{(["Preparação", "Execução", "Entrega"] as WorkActivity["stage"][]).map((stage, stageIndex) => { const stageActivities = activities.filter((activity) => activity.stage === stage); return <section key={stage}><header><span>0{stageIndex + 1}</span><div><strong>{stage}</strong><small>{stageActivities.filter((activity) => activity.status === "Concluída").length} de {stageActivities.length} concluídas</small></div></header><div>{stageActivities.map((activity) => <article key={activity.id} className={activity.status === "Bloqueada" ? "blocked" : ""}><span className="work-planning-check">{activity.status === "Concluída" ? <Check aria-hidden="true" /> : stageIndex + 1}</span><div className="work-planning-identity"><small>{activity.id} · {activity.manager}<span className="work-planning-inline-period"> · {formatExpenseDate(activity.startDateIso)} — {formatExpenseDate(activity.endDateIso)}</span></small><strong>{activity.title}</strong>{activity.blockedReason && <em><TriangleAlert aria-hidden="true" />{activity.blockedReason}</em>}</div><div className="work-planning-dates"><small>Período</small><strong>{formatExpenseDate(activity.startDateIso)} — {formatExpenseDate(activity.endDateIso)}</strong></div><WorkDetailStatusBadge status={activity.status} /><WorkActivityActions activity={activity} onComplete={() => completeActivity(activity)} onBlock={() => setAction({ type: "block", activity })} onReprogram={() => setAction({ type: "reprogram", activity })} /></article>)}</div></section>; })}</div></section>}
-
-      {tab === "Equipe" && <section className="work-detail-tab-panel work-team-panel" aria-labelledby="work-team-title"><header><div><p className="eyebrow">Alocação nesta obra</p><h2 id="work-team-title">Equipe</h2><span>{team.length} {team.length === 1 ? "pessoa" : "pessoas"} · custo estimado de <strong>{brl.format(teamCost)}</strong></span></div><button type="button" className="primary-button button-with-icon" onClick={() => setAction({ type: "team" })}><Plus aria-hidden="true" />Adicionar pessoa</button></header><div className="work-team-list">{team.map((member) => {
+      {tab === "Equipe" && <section className="work-detail-tab-panel work-team-panel" aria-labelledby="work-team-title"><header><div><p className="eyebrow">Alocação nesta obra</p><h2 id="work-team-title">Equipe</h2><span>{team.length} {team.length === 1 ? "pessoa" : "pessoas"} · custo estimado de <strong>{brl.format(teamCost)}</strong></span></div><button type="button" className="primary-button button-with-icon" hidden={!canEdit} onClick={() => setAction({ type: "team" })}><Plus aria-hidden="true" />Adicionar pessoa</button></header><div className="work-team-list">{team.map((member) => {
         const hasMultipleRoles = team.filter((entry) => entry.name === member.name).length > 1;
         const workUnit = member.workMode === "Horas" ? (member.quantity === 1 ? "hora" : "horas") : (member.quantity === 1 ? "diária" : "diárias");
-        return <article key={member.id} className={hasMultipleRoles ? "work-team-multi-role" : undefined}><span className="work-team-avatar">{member.name.split(" ").slice(0, 2).map((name) => name[0]).join("")}</span><div className="work-team-identity"><small>{member.id}</small><strong>{member.name}</strong><em className={hasMultipleRoles ? "work-team-role-strong" : undefined}>{member.role}</em></div><div><small>Participação</small><strong>{formatExpenseDate(member.startDateIso)} — {formatExpenseDate(member.endDateIso)}</strong></div><div><small>Apontamento</small><strong>{member.quantity} {workUnit}</strong><em>{brl.format(member.unitRate)} por unidade</em></div><div><small>Custo estimado</small><strong>{brl.format(member.quantity * member.unitRate)}</strong><em>{member.activityIds.length} atividades relacionadas</em></div><button type="button" className="work-team-remove" onClick={() => removeTeamMember(member)} aria-label={`Remover ${member.name}`} title={`Remover ${member.name}`}><Trash2 aria-hidden="true" /></button></article>;
+        return <article key={member.id} className={hasMultipleRoles ? "work-team-multi-role" : undefined}><span className="work-team-avatar">{member.name.split(" ").slice(0, 2).map((name) => name[0]).join("")}</span><div className="work-team-identity"><small>{member.id}</small><strong>{member.name}</strong><em className={hasMultipleRoles ? "work-team-role-strong" : undefined}>{member.role}</em></div><div><small>Participação</small><strong>{formatExpenseDate(member.startDateIso)} — {formatExpenseDate(member.endDateIso)}</strong></div><div><small>Apontamento</small><strong>{member.quantity} {workUnit}</strong><em>{brl.format(member.unitRate)} por unidade</em></div><div><small>Custo estimado</small><strong>{brl.format(member.quantity * member.unitRate)}</strong><em>{member.activityIds.length} atividades relacionadas</em></div><button type="button" className="work-team-remove" hidden={!canEdit} onClick={() => removeTeamMember(member)} aria-label={`Remover ${member.name}`} title={`Remover ${member.name}`}><Trash2 aria-hidden="true" /></button></article>;
       })}</div></section>}
 
-      {tab === "Fornecedores" && <WorkSuppliersPanel suppliers={suppliers} onChange={onSuppliersChange} onNotify={onNotify} onEvent={() => { void refreshJournal().catch(() => setGroup10Error('Não foi possível recarregar o diário.')); void refreshFinance().catch(() => setGroup10Error('Não foi possível recarregar o financeiro.')); }}
-        onCreateContract={work.databaseId ? (data) => registryService.createWorkContract(work.databaseId!, { name: String(data.get("name") ?? "").trim(), supplyType: String(data.get("supplyType") ?? "Serviço"), description: String(data.get("description") ?? "").trim(), contractedAmount: Number(data.get("contractedAmount") ?? 0), contractDateIso: String(data.get("contractDateIso") ?? ""), dueDateIso: String(data.get("dueDateIso") ?? ""), notes: String(data.get("notes") ?? "").trim() || undefined }) : undefined}
-        onRegisterPayment={work.databaseId ? (supplier, data) => registryService.payWorkContract(work.databaseId!, supplier.databaseId!, { amount: Number(data.get("amount") ?? 0), dateIso: String(data.get("dateIso") ?? ""), note: String(data.get("note") ?? "").trim() || undefined }) : undefined} />}
+      {(tab === "Pagamentos" || tab === "Fornecedores") && <WorkSuppliersPanel key={tab + supplierFilter} workId={work.databaseId} workTitle={work.title} view={tab === "Pagamentos" ? "payments" : "suppliers"} initialSupplier={supplierFilter} onOpenPayments={key => { setSupplierFilter(key); changeTab("Pagamentos"); }} canCreate={Boolean(canEditSupplier)} canPay={canPay} canReverse={permissions.includes("despesas:estornar")} loading={contractsLoading} error={contractsError} onRetry={() => { setContractsLoading(true); setReload(value => value + 1); }} suppliers={suppliers} supplierOptions={supplierOptions} onChange={onSuppliersChange} onNotify={onNotify} onEvent={() => { void refreshFinance().catch(() => setGroup10Error('Não foi possível recarregar o financeiro.')); }}
+        onCreateContract={work.databaseId ? (data) => registryService.createWorkContract(work.databaseId!, { supplierId: String(data.get("supplierId") ?? ""), supplyType: String(data.get("supplyType") ?? "Serviço"), description: String(data.get("description") ?? "").trim(), contractedAmount: Number(data.get("contractedAmount") ?? 0), contractDateIso: String(data.get("contractDateIso") ?? ""), dueDateIso: String(data.get("dueDateIso") ?? ""), notes: String(data.get("notes") ?? "").trim() || undefined, documentNumber: String(data.get("documentNumber") ?? ""), documentType: String(data.get("documentType") ?? ""), expenseKind: String(data.get("expenseKind") ?? "despesa") }) : undefined}
+        onUpdateSupplier={work.databaseId && canEditSupplier ? (supplier, id) => registryService.updateWorkContractSupplier(work.databaseId!, supplier.databaseId!, id) : undefined}
+        onRegisterPayment={work.databaseId ? (supplier, data) => registryService.payWorkContract(work.databaseId!, supplier.databaseId!, { amount: Number(data.get("amount") ?? 0), dateIso: String(data.get("dateIso") ?? ""), note: String(data.get("note") ?? "").trim() || undefined, reference: String(data.get("reference") ?? ""), origin: String(data.get("origin") ?? ""), proof: data.get("proof") instanceof File && (data.get("proof") as File).size > 0 ? data.get("proof") as File : undefined }) : undefined} />}
 
-      {tab === "Sócios" && <WorkPartnersPanel partners={partners} contributions={contributions} openContributionRequest={contributionRequest} onContributionRequestConsumed={() => setContributionRequest(0)} onAddPartner={addPartnerToWork} onEditParticipation={editPartnerParticipation} onRemovePartner={removePartnerFromWork} onCreateContribution={createWorkContribution} onRegisterPayment={registerContributionPayment} onNotify={onNotify} />}
+      {tab === "Sócios e aportes" && <WorkPartnersPanel canManage={permissions.includes("socios:gerir")} canRequest={permissions.includes("aportes:registrar")} canReceive={permissions.includes("aportes:pagar")} partners={partners} contributions={contributions} onAddPartner={addPartnerToWork} onEditParticipation={editPartnerParticipation} onRemovePartner={removePartnerFromWork} onCreateContribution={createWorkContribution} onRegisterPayment={registerContributionPayment} onNotify={onNotify} />}
 
-      {tab === "Financeiro" && <section className="work-detail-tab-panel work-finance-panel" aria-labelledby="work-finance-title">
-        <header><div><p className="eyebrow">Custos e caixa da obra</p><h2 id="work-finance-title">Financeiro da obra</h2><span>Custos comprometidos e pagamentos efetivos consolidados no banco de dados.</span></div><div><button type="button" className="secondary-button" onClick={() => setAction({ type: "cash" })}>Realizar ajuste de caixa</button></div></header>
-        <div className="work-finance-metrics">
-          <article><span>Custo com equipe</span><strong>{brl.format(teamCost)}</strong><small>{team.length} {team.length === 1 ? "pessoa alocada" : "pessoas alocadas"} · compromisso estimado</small></article>
-          <article><span>Custo com fornecedores</span><strong>{brl.format(supplierContracted)}</strong><small>{brl.format(supplierPaid)} pagos · {brl.format(supplierPending)} pendentes</small></article>
-          <article><span>Aportes recebidos</span><strong>{brl.format(contributionsReceived)}</strong><small>Somente pagamentos persistidos</small></article>
-          <article className={availableCash < 0 ? "work-finance-cash-negative" : ""}><span>Caixa disponível</span><strong className={availableCash < 0 ? "negative" : ""}>{brl.format(availableCash)}</strong><small>{brl.format(cashAdjustments)} em ajustes líquidos</small></article>
-        </div>
-        {availableCash < 0 && <div className="work-finance-cash-alert" role="alert"><span className="work-finance-cash-alert-mark" aria-hidden="true"><TriangleAlert /></span><div><strong>Caixa negativo</strong><p>Saídas pagas superam as entradas em {brl.format(Math.abs(availableCash))}.</p></div><div className="work-finance-cash-alert-actions"><button type="button" className="secondary-button" onClick={() => setAction({ type: "cash" })}>Registrar ajuste de caixa</button></div></div>}
-        {financeHasOutlook && <div className="work-finance-outlook"><div className="work-finance-outlook-head"><p className="eyebrow">Projeção de caixa</p><h3>Compromissos previstos</h3></div><div className="work-finance-outlook-grid">{supplierPending > 0 && <article><small>A pagar a fornecedores</small><strong className="negative">{brl.format(supplierPending)}</strong><em>{openSupplierContracts.length} contrato(s) em aberto</em></article>}{nextSupplierDue && <article><small>Próximo vencimento</small><strong>{formatExpenseDate(nextSupplierDue.dueDateIso)}</strong><em>{nextSupplierDue.name}</em></article>}</div></div>}
-        <div className="work-finance-section-heading"><div><p className="eyebrow">Entradas e correções</p><h3>Movimentações de caixa</h3></div><span>{financialEntries.length} registro(s)</span></div>
-        {financialEntries.length ? <div className="work-finance-list">{financialEntries.map((entry) => <article key={entry.databaseId ?? entry.id}><span className={`work-finance-kind work-finance-kind-${entry.kind.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "")}`}><WalletCards aria-hidden="true" /></span><div><small>{entry.id} · {formatExpenseDate(entry.dateIso)}{entry.sourceId ? ` · ${entry.sourceId}` : ""}</small><strong>{entry.description}</strong><em>{entry.party}</em></div><b className={entry.amount < 0 ? "negative" : ""}>{brl.format(entry.amount)}</b><WorkFinancialStatusBadge status={entry.status} /><span className="work-finance-row-action">{entry.canReverse && <button type="button" onClick={() => requestAdjustmentReversal(entry)}>Estornar</button>}</span></article>)}</div> : <div className="work-finance-empty"><WalletCards aria-hidden="true" /><strong>Nenhuma movimentação de caixa</strong><p>Registre um ajuste quando houver uma correção manual do saldo.</p></div>}
-        <aside className="work-finance-manual-note"><Info aria-hidden="true" /><span><strong>Critério do caixa</strong>Equipe integra o custo comprometido, não as saídas pagas. Aportes demonstrativos do Grupo 9 não entram no caixa até serem persistidos.</span></aside>
-      </section>}
-
-      {tab === "Diário e arquivos" && <section className="work-detail-tab-panel work-journal-panel" aria-labelledby="work-journal-title">
-        <header><div><p className="eyebrow">Histórico da execução</p><h2 id="work-journal-title">Diário e arquivos</h2><span>Registros persistidos em ordem cronológica; arquivos disponíveis para baixar.</span></div><button type="button" className="primary-button button-with-icon" onClick={() => setAction({ type: "update" })}><Plus aria-hidden="true" />Nova atualização</button></header>
-        <div className="work-journal-layout"><div className="work-journal-timeline">{journal.map((entry) => <article key={entry.databaseId ?? entry.id}>
-          <time dateTime={entry.dateIso}><strong>{formatWorkDetailDateTime(entry.dateIso).split(" ").slice(0, 2).join(" ")}</strong><small>{formatWorkDetailDateTime(entry.dateIso).split(" ").slice(-1)}</small></time>
-          <i aria-hidden="true" className={`journal-${entry.kind.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "")}`} />
-          <div><header><span>{entry.kind}</span>{entry.progress !== undefined && <b>{entry.progress}%</b>}</header><h3>{entry.title}</h3><p>{entry.description}</p><small>{entry.author}</small>{entry.fileDocuments?.length ? <ul>{entry.fileDocuments.map((file) => <li key={file.id}><Paperclip aria-hidden="true" /><button type="button" onClick={() => void registryService.downloadDocument(file.id, file.name).catch((error) => setGroup10Error(error instanceof Error ? error.message : 'Não foi possível baixar o arquivo.'))}>{file.name}</button></li>)}</ul> : null}{entry.databaseId && <label className="work-journal-attach">Adicionar arquivo<input type="file" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void attachJournalFile(entry, file); }} /></label>}</div>
-        </article>)}</div><aside className="work-journal-files"><header><Paperclip aria-hidden="true" /><div><strong>Arquivos da obra{journalFileCount > 0 && <b aria-hidden="true">{journalFileCount}</b>}</strong><small>{journalFileCount === 1 ? "1 arquivo no diário" : `${journalFileCount} arquivos no diário`}</small></div></header>{journal.flatMap((entry) => (entry.fileDocuments ?? []).map((file) => ({ file, entry }))).map(({ file, entry }) => <article key={file.id}><FileSignature aria-hidden="true" /><span><strong>{file.name}</strong><small>{entry.title}</small></span><button type="button" onClick={() => void registryService.downloadDocument(file.id, file.name).catch((error) => setGroup10Error(error instanceof Error ? error.message : 'Não foi possível baixar o arquivo.'))}>Baixar</button></article>)}</aside></div>
-      </section>}
     </div>
-    {action && <WorkDetailActionModal action={action} work={work} error={group10Error} onClose={() => setAction(null)} onSubmit={handleActionSubmit} />}
+    {cashOpen && <WorkCashPanel workTitle={work.title} finance={finance} entries={financialEntries} loading={financeLoading} error={group10Error} canAdjust={canEdit} onClose={() => setCashOpen(false)} onAdjust={() => { setCashOpen(false); setAction({ type: "cash" }); }} onReverse={entry => { setCashOpen(false); requestAdjustmentReversal(entry); }} onRetry={() => { setFinanceLoading(true); setReload(value => value + 1); }} />}
+    {dataOpen && <WorkSidePanel title="Dados da obra" context={work.title} onClose={() => setDataOpen(false)} footer={<><button type="button" className="secondary-button" onClick={() => setDataOpen(false)}>Fechar</button>{canEdit && <button type="button" className="primary-button" onClick={onEdit}>Editar cadastro</button>}</>}>
+      <dl className="wo-values"><div><dt>Imóvel</dt><dd>{work.property}{work.unit ? ` · ${work.unit}` : ""}</dd></div><div><dt>Responsável</dt><dd>{work.manager}</dd></div><div><dt>Período</dt><dd>{formatExpenseDate(work.startDateIso)} — {formatExpenseDate(work.endDateIso)}</dd></div><div><dt>Orçamento</dt><dd>{brl.format(work.budget)}</dd></div><div><dt>Reserva</dt><dd>{brl.format(work.reserve ?? 0)}</dd></div><div><dt>Custo comprometido</dt><dd>{finance ? brl.format(totalCommitted) : "Indisponível"}</dd></div><div><dt>Progresso informado</dt><dd>{work.progress}%</dd></div></dl>{work.description && <p className="wo-note">{work.description}</p>}{work.notes && <p className="wo-note">{work.notes}</p>}
+      {canEdit && <div className="wo-status-actions"><h3>Situação da obra</h3>{work.status === "Planejada" && <button className="secondary-button" type="button" onClick={() => updateWorkStatus("Em andamento")}>Iniciar obra</button>}{work.status === "Pausada" && <button className="secondary-button" type="button" onClick={() => updateWorkStatus("Em andamento")}>Retomar obra</button>}{work.status === "Em andamento" && <button className="secondary-button" type="button" onClick={() => updateWorkStatus("Pausada")}>Pausar obra</button>}{work.status !== "Concluída" && work.status !== "Cancelada" && <><button className="secondary-button" type="button" onClick={() => { setDataOpen(false); updateWorkStatus("Concluída"); }}>Concluir obra</button><button className="secondary-button" type="button" onClick={() => { setDataOpen(false); updateWorkStatus("Cancelada"); }}>Cancelar obra</button></>}</div>}
+    </WorkSidePanel>}
+    {action && <WorkDetailActionModal action={action} work={work} professionals={professionals} error={group10Error} onClose={() => setAction(null)} onSubmit={handleActionSubmit} />}
     {confirmPrompt && <ConfirmDialog title={confirmPrompt.title} message={confirmPrompt.message} confirmLabel={confirmPrompt.confirmLabel} cancelLabel={confirmPrompt.cancelLabel ?? "Cancelar"} tone={confirmPrompt.tone ?? "default"} onConfirm={() => { confirmPrompt.onConfirm(); setConfirmPrompt(null); }} onCancel={() => setConfirmPrompt(null)} />}
   </>;
 }
 
-function WorkDetailActionModal({ action, work, error, onClose, onSubmit }: { action: NonNullable<WorkDetailAction>; work: WorkRecord; error: string | null; onClose: () => void; onSubmit: (action: NonNullable<WorkDetailAction>, data: FormData) => Promise<void> }) {
+function WorkDetailActionModal({ action, work, professionals, error, onClose, onSubmit }: { action: NonNullable<WorkDetailAction>; work: WorkRecord; professionals: ProfessionalRecord[]; error: string | null; onClose: () => void; onSubmit: (action: NonNullable<WorkDetailAction>, data: FormData) => Promise<void> }) {
   const modalRef = useRef<HTMLFormElement>(null);
   const [busy, setBusy] = useState(false);
-  const targetActivity = "activity" in action ? action.activity : null;
   const presentation: Record<NonNullable<WorkDetailAction>["type"], { eyebrow: string; title: string; submit: string }> = {
-    update: { eyebrow: "Diário da obra", title: "Registrar atualização", submit: "Salvar atualização" },
-    activity: { eyebrow: "Planejamento", title: "Adicionar atividade", submit: "Adicionar atividade" },
     team: { eyebrow: "Equipe", title: "Adicionar pessoa", submit: "Adicionar à equipe" },
     cash: { eyebrow: "Caixa da obra", title: "Realizar ajuste de caixa", submit: "Registrar ajuste" },
-    block: { eyebrow: targetActivity?.id ?? work.id, title: "Bloquear atividade", submit: "Registrar bloqueio" },
-    reprogram: { eyebrow: targetActivity?.id ?? work.id, title: "Reprogramar atividade", submit: "Salvar nova data" },
   };
   const copy = presentation[action.type];
   const { onFormChange, requestClose, discardDialog } = useDiscardGuard(onClose, "Os dados preenchidos neste formulário não serão salvos.");
-  const defaultActivityStartDate = WORKS_DEMO_DATE_ISO;
-  const defaultActivityEndDate = work.endDateIso >= defaultActivityStartDate ? work.endDateIso : defaultActivityStartDate;
-  const [activityStartDate, setActivityStartDate] = useState(defaultActivityStartDate);
-  const [activityEndDate, setActivityEndDate] = useState(defaultActivityEndDate);
   const defaultTeamStartDate = WORKS_DEMO_DATE_ISO;
   const defaultTeamEndDate = work.endDateIso >= defaultTeamStartDate ? work.endDateIso : defaultTeamStartDate;
   const [teamStartDate, setTeamStartDate] = useState(defaultTeamStartDate);
   const [teamEndDate, setTeamEndDate] = useState(defaultTeamEndDate);
-  const [reprogramEndDate, setReprogramEndDate] = useState(() => action.type === "reprogram" ? action.activity.endDateIso : WORKS_DEMO_DATE_ISO);
-  const [updateFiles, setUpdateFiles] = useState<string[]>([]);
-  const [updateFilesActual, setUpdateFilesActual] = useState<File[]>([]);
 
   useEffect(() => {
     const panel = modalRef.current;
@@ -2240,14 +2062,10 @@ function WorkDetailActionModal({ action, work, error, onClose, onSubmit }: { act
       window.requestAnimationFrame(() => opener?.isConnected && opener.focus());
     };
   }, [requestClose]);
-  return <ModalPortal><div className="modal-layer" role="dialog" aria-modal="true" aria-label={copy.title}><button type="button" className="drawer-backdrop" onClick={requestClose} aria-label="Fechar formulário" /><form ref={modalRef} tabIndex={-1} className="receipt-modal work-detail-modal" onChange={onFormChange} onSubmit={(event) => { event.preventDefault(); if (busy) return; const data = new FormData(event.currentTarget); updateFilesActual.forEach((file) => data.append('uploadFiles', file)); setBusy(true); void onSubmit(action, data).finally(() => setBusy(false)); }}><ModalHeader eyebrow={copy.eyebrow} title={copy.title} onClose={requestClose} /><div className="work-detail-modal-body">
+  return <ModalPortal><div className="modal-layer" role="dialog" aria-modal="true" aria-label={copy.title}><button type="button" className="drawer-backdrop" onClick={requestClose} aria-label="Fechar formulário" /><form ref={modalRef} tabIndex={-1} className="receipt-modal work-detail-modal" onChange={onFormChange} onSubmit={(event) => { event.preventDefault(); if (busy) return; const data = new FormData(event.currentTarget); setBusy(true); void onSubmit(action, data).finally(() => setBusy(false)); }}><ModalHeader eyebrow={copy.eyebrow} title={copy.title} onClose={requestClose} /><div className="work-detail-modal-body">
     {error && <p className="work-group10-error full-field" role="alert">{error}</p>}
-    {action.type === "update" && <div className="form-grid"><label>Tipo de registro<select name="kind" defaultValue="Atualização"><option>Atualização</option><option>Ocorrência</option><option>Pendência</option><option>Arquivo</option></select></label><label>Progresso atual (%)<input name="progress" type="number" min="0" max="100" defaultValue={work.progress} required /></label><label className="full-field">Título<input name="title" placeholder="Ex.: Setor B concluído" required /></label><label className="full-field">Descrição<textarea name="description" rows={4} placeholder="O que aconteceu e qual é o próximo passo?" required /></label><label className="full-field">Próxima atividade<input name="nextActivity" defaultValue={work.nextActivity} required /></label><FileField className="full-field" multiple label="Fotos ou arquivos" hint="Arquivos enviados e preservados no diário da obra." accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx" value={updateFiles} onChange={setUpdateFiles} onFilesChange={setUpdateFilesActual} /></div>}
-    {action.type === "activity" && <div className="form-grid"><label>Etapa<select name="stage" defaultValue="Execução"><option>Preparação</option><option>Execução</option><option>Entrega</option></select></label><label>Responsável<select name="manager" defaultValue={work.manager}>{WORK_TEAM_OPTIONS.map((member) => <option key={member.name}>{member.name}</option>)}</select></label><label className="full-field">Atividade<input name="title" placeholder="Ex.: Teste e conferência final" required /></label><label>Início<input name="startDateIso" type="date" value={activityStartDate} onChange={(event) => setActivityStartDate(event.target.value)} required /></label><label>Conclusão<input name="endDateIso" type="date" value={activityEndDate} min={activityStartDate || undefined} onChange={(event) => setActivityEndDate(event.target.value)} required /></label></div>}
-    {action.type === "team" && <div className="form-grid"><label>Pessoa<select name="name" defaultValue="Lucas Rocha">{WORK_TEAM_OPTIONS.map((member) => <option key={member.name}>{member.name}</option>)}</select></label><label>Função<input name="role" placeholder="Ex.: Técnico de manutenção" required /></label><label>Início<input name="startDateIso" type="date" value={teamStartDate} onChange={(event) => { const nextStart = event.target.value; setTeamStartDate(nextStart); if (teamEndDate && nextStart > teamEndDate) setTeamEndDate(nextStart); }} required /></label><label>Fim<input name="endDateIso" type="date" value={teamEndDate} min={teamStartDate || undefined} onChange={(event) => setTeamEndDate(event.target.value)} required /></label><label>Forma de apontamento<select name="workMode"><option>Horas</option><option>Diárias</option></select></label><label>Quantidade<input name="quantity" type="number" min="0.5" step="0.5" required /></label><label>Valor por unidade<input name="unitRate" type="number" min="0" step="0.01" required /></label></div>}
+    {action.type === "team" && <div className="form-grid"><label>Pessoa<select name="name" defaultValue="" required><option value="">Selecione uma pessoa</option>{professionals.map(member => <option key={member.databaseId}>{member.name}</option>)}</select></label><label>Função<input name="role" placeholder="Ex.: Técnico de manutenção" required /></label><label>Início<input name="startDateIso" type="date" value={teamStartDate} onChange={(event) => { const nextStart = event.target.value; setTeamStartDate(nextStart); if (teamEndDate && nextStart > teamEndDate) setTeamEndDate(nextStart); }} required /></label><label>Fim<input name="endDateIso" type="date" value={teamEndDate} min={teamStartDate || undefined} onChange={(event) => setTeamEndDate(event.target.value)} required /></label><label>Forma de apontamento<select name="workMode"><option>Horas</option><option>Diárias</option></select></label><label>Quantidade<input name="quantity" type="number" min="0.5" step="0.5" required /></label><label>Valor por unidade<input name="unitRate" type="number" min="0" step="0.01" required /></label></div>}
     {action.type === "cash" && <div className="form-grid"><p className="work-detail-modal-context full-field"><strong>Ajuste manual</strong>Use um valor positivo ou negativo para corrigir o saldo após uma conferência. Aportes são registrados pelos pagamentos dos sócios.</p><label>Data<input name="dateIso" type="date" defaultValue={new Date().toLocaleDateString('en-CA')} required /></label><label className="full-field">Descrição<input name="description" placeholder="Ex.: Correção do saldo após conferência" required /></label><label>Valor do ajuste<input name="amount" type="number" step="0.01" required /></label></div>}
-    {action.type === "block" && <div className="form-grid"><p className="work-detail-modal-context full-field"><strong>{action.activity.title}</strong>O motivo ficará visível no planejamento e no diário.</p><label className="full-field">Motivo do bloqueio<textarea name="reason" rows={4} placeholder="Explique o que impede a continuidade." required /></label></div>}
-    {action.type === "reprogram" && <div className="form-grid"><p className="work-detail-modal-context full-field"><strong>{action.activity.title}</strong>Prazo atual: {formatExpenseDate(action.activity.endDateIso)}</p><label>Nova conclusão<input name="endDateIso" type="date" value={reprogramEndDate} min={action.activity.startDateIso} onChange={(event) => setReprogramEndDate(event.target.value)} required /></label><label className="full-field">Justificativa<textarea name="reason" rows={3} placeholder="Por que a data está sendo alterada?" required /></label></div>}
   </div><footer><button type="button" className="secondary-button" onClick={requestClose} disabled={busy}>Cancelar</button><button type="submit" className="primary-button button-with-icon" disabled={busy}><Check aria-hidden="true" />{busy ? 'Salvando…' : copy.submit}</button></footer></form>
     {discardDialog}
   </div></ModalPortal>;
@@ -2435,7 +2253,7 @@ function WorkFormPage({ work, works, properties, units, onCancel, onSave }: { wo
             <label><span>Reserva de contingência <em>opcional</em></span><div className="work-form-money"><b>R$</b><input type="number" min="0" step="0.01" className={errors.reserve ? "invalid" : ""} value={draft.reserve} onChange={(event) => updateDraft("reserve", event.target.value)} placeholder="0,00" aria-invalid={Boolean(errors.reserve)} /></div>{errors.reserve && <small className="work-form-error">{errors.reserve}</small>}</label>
             <label className="work-form-field-wide"><span>Observações <em>opcional</em></span><textarea value={draft.notes} maxLength={500} rows={4} onChange={(event) => updateDraft("notes", event.target.value)} placeholder="Registre restrições, acordos ou orientações importantes." /><small>{draft.notes.length}/500 caracteres</small></label>
           </div>
-          <section className="work-form-review" aria-labelledby="work-form-review-title"><header><div><p className="eyebrow">Conferência rápida</p><h3 id="work-form-review-title">Resumo da obra</h3></div><CircleCheck aria-hidden="true" /></header><dl><div><dt>Intervenção</dt><dd>{draft.interventionType} · {draft.priority}</dd><small>{draft.title}</small></div><div><dt>Local</dt><dd>{draft.property}</dd><small>{draft.unit || "Toda a área do imóvel"}</small></div><div><dt>Responsável</dt><dd>{draft.manager}</dd><small>{draft.team.length ? `+ ${draft.team.length} na equipe` : "Sem equipe adicional"}</small></div><div><dt>Prazo</dt><dd>{draft.startDateIso ? formatExpenseDate(draft.startDateIso) : "Não informado"}</dd><small>até {draft.endDateIso ? formatExpenseDate(draft.endDateIso) : "não informado"}</small></div><div><dt>Previsão total</dt><dd>{draft.budget ? brl.format(Number(draft.budget) + Number(draft.reserve || 0)) : "Não informada"}</dd><small>Valor previsto + reserva</small></div><div><dt>Situação</dt><dd><WorkStatusBadge status={draft.status} /></dd><small>Arquivos podem ser incluídos no diário da obra</small></div></dl></section>
+          <section className="work-form-review" aria-labelledby="work-form-review-title"><header><div><p className="eyebrow">Conferência rápida</p><h3 id="work-form-review-title">Resumo da obra</h3></div><CircleCheck aria-hidden="true" /></header><dl><div><dt>Intervenção</dt><dd>{draft.interventionType} · {draft.priority}</dd><small>{draft.title}</small></div><div><dt>Local</dt><dd>{draft.property}</dd><small>{draft.unit || "Toda a área do imóvel"}</small></div><div><dt>Responsável</dt><dd>{draft.manager}</dd><small>{draft.team.length ? `+ ${draft.team.length} na equipe` : "Sem equipe adicional"}</small></div><div><dt>Prazo</dt><dd>{draft.startDateIso ? formatExpenseDate(draft.startDateIso) : "Não informado"}</dd><small>até {draft.endDateIso ? formatExpenseDate(draft.endDateIso) : "não informado"}</small></div><div><dt>Previsão total</dt><dd>{draft.budget ? brl.format(Number(draft.budget) + Number(draft.reserve || 0)) : "Não informada"}</dd><small>Valor previsto + reserva</small></div><div><dt>Situação</dt><dd><WorkStatusBadge status={draft.status} /></dd></div></dl></section>
         </>}
         </section>
 
@@ -2562,7 +2380,7 @@ function DashboardPage({ charges, negotiations, expenses, properties, units, con
 
       <article className="pulse-panel pulse-priorities" aria-labelledby="dashboard-priority-title">
         <header><div><span>Prioridades de hoje</span><h2 id="dashboard-priority-title">Valores que exigem atenção</h2></div><b>{attentionCount ? brl.format(priorityValue) : "Em dia"}</b></header>
-        <div className="attention-list financial-attention">{overdueCharges.map((charge) => <button type="button" key={charge.id} onClick={() => onNavigate("Cobranças", "Vencida")}><i className="attention-danger" /><span><strong>{charge.tenant}</strong><small>{charge.id} · cobrança vencida</small></span><b>{brl.format(chargeBalance(charge))}</b></button>)}{overdueExpenses.map((expense) => <button type="button" key={expense.id} onClick={() => onNavigate("Despesas", "Vencido")}><i className="attention-danger" /><span><strong>{expense.supplier}</strong><small>{expense.id} · despesa vencida</small></span><b>{brl.format(expense.amount)}</b></button>)}{partialCharges.map((charge) => <button type="button" key={charge.id} onClick={() => onNavigate("Cobranças", "Parcial")}><i className="attention-warning" /><span><strong>{charge.tenant}</strong><small>{charge.id} · baixa parcial</small></span><b>{brl.format(chargeBalance(charge))}</b></button>)}{attentionCount === 0 && <CompactEmptyState mark="✓" tone="success" title="Operação sem urgências" description="Novas pendências financeiras aparecerão aqui em ordem de prioridade." />}</div>
+        <div className="attention-list financial-attention">{overdueCharges.map((charge) => <button type="button" key={charge.id} onClick={() => onNavigate("Cobranças", "Vencida")}><i className="attention-danger" /><span><strong>{charge.tenant}</strong><small>{charge.id} · cobrança vencida</small></span><b>{brl.format(chargeBalance(charge))}</b></button>)}{overdueExpenses.map((expense) => <button type="button" key={expense.id} onClick={() => onNavigate("Contas a pagar", "Vencido")}><i className="attention-danger" /><span><strong>{expense.supplier}</strong><small>{expense.id} · despesa vencida</small></span><b>{brl.format(expense.amount)}</b></button>)}{partialCharges.map((charge) => <button type="button" key={charge.id} onClick={() => onNavigate("Cobranças", "Parcial")}><i className="attention-warning" /><span><strong>{charge.tenant}</strong><small>{charge.id} · baixa parcial</small></span><b>{brl.format(chargeBalance(charge))}</b></button>)}{attentionCount === 0 && <CompactEmptyState mark="✓" tone="success" title="Operação sem urgências" description="Novas pendências financeiras aparecerão aqui em ordem de prioridade." />}</div>
       </article>
 
       <article className="pulse-panel pulse-property">
@@ -2577,7 +2395,7 @@ function DashboardPage({ charges, negotiations, expenses, properties, units, con
       <button type="button" onClick={() => onNavigate("Contratos")}><span><FileSignature aria-hidden="true" />Contratos ativos</span><strong>{contracts.length}</strong><small>Vínculos vigentes na base</small></button>
       <button type="button" onClick={() => onNavigate("Cobranças")}><span><WalletCards aria-hidden="true" />Saldo a receber</span><strong>{brl.format(receivableBalance)}</strong><small>{openCharges.length} {openCharges.length === 1 ? "cobrança em aberto" : "cobranças em aberto"}</small></button>
       <button type="button" className="is-danger" onClick={() => onNavigate("Cobranças", "Vencida")}><span><TriangleAlert aria-hidden="true" />Recebíveis vencidos</span><strong>{brl.format(overdueReceivable)}</strong><small>{overdueCharges.length} {overdueCharges.length === 1 ? "cobrança exige" : "cobranças exigem"} atenção</small></button>
-      <button type="button" onClick={() => onNavigate("Despesas")}><span><ReceiptText aria-hidden="true" />Despesas em aberto</span><strong>{brl.format(payableBalance)}</strong><small>{openExpenses.length} {openExpenses.length === 1 ? "despesa pendente" : "despesas pendentes"}</small></button>
+      <button type="button" onClick={() => onNavigate("Contas a pagar")}><span><ReceiptText aria-hidden="true" />Despesas em aberto</span><strong>{brl.format(payableBalance)}</strong><small>{openExpenses.length} {openExpenses.length === 1 ? "despesa pendente" : "despesas pendentes"}</small></button>
     </section>
 
     <section className="pulse-detail-grid" aria-label="Detalhes do portfólio">
@@ -2632,7 +2450,7 @@ function ChargesPage({ charges: rows, summaryCharges, negotiations, total, searc
 }
 
 function ExpenseStatusBadge({ status }: { status: ExpenseStatus }) {
-  return <span className={`status status-${status.toLocaleLowerCase("pt-BR")}`}><i aria-hidden="true" />{status}</span>;
+  return <span className={`status status-${status.toLocaleLowerCase("pt-BR")}`}><i aria-hidden="true" />{status === "Pendente" ? "Em aberto" : status}</span>;
 }
 
 function expenseTiming(expense: Expense) {
@@ -2652,23 +2470,29 @@ function isUpcomingExpense(expense: Expense) {
   return expense.status === "Pendente" && daysUntilDue >= 0 && daysUntilDue <= UPCOMING_WINDOW_DAYS;
 }
 
-function ExpensesPage({ rows, total, categories, search, setSearch, statusFilter, setStatusFilter, categoryFilter, setCategoryFilter, onOpen, onNew }: { rows: Expense[]; total: number; categories: string[]; search: string; setSearch: (value: string) => void; statusFilter: string; setStatusFilter: (value: string) => void; categoryFilter: string; setCategoryFilter: (value: string) => void; onOpen: (expense: Expense) => void; onNew: () => void }) {
+function ExpensesPage({ rows, total, categories, search, setSearch, statusFilter, setStatusFilter, categoryFilter, setCategoryFilter, suppliers, properties, units, portfolios, contracts, canCreateExpense, onOpen, onNew }: { rows: Expense[]; total: number; categories: string[]; search: string; setSearch: (value: string) => void; statusFilter: string; setStatusFilter: (value: string) => void; categoryFilter: string; setCategoryFilter: (value: string) => void; suppliers: SupplierRecord[]; properties: Property[]; units: Unit[]; portfolios: Portfolio[]; contracts: Contract[]; canCreateExpense: boolean; onOpen: (expense: Expense) => void; onNew: () => void }) {
   type ExpenseSortKey = "urgent" | "due" | "amount" | "supplier" | "status";
   type ExpenseSortDirection = "asc" | "desc";
+  const [supplierFilter, setSupplierFilter] = useState("Todos os fornecedores");
+  const [propertyFilter, setPropertyFilter] = useState("Todos os imóveis");
+  const [dueMonth, setDueMonth] = useState("");
   const [sortKey, setSortKey] = useState<ExpenseSortKey>("urgent");
   const [sortDirection, setSortDirection] = useState<ExpenseSortDirection>("asc");
   const [upcomingOnly, setUpcomingOnly] = useState(false);
-  const visibleRows = upcomingOnly ? rows.filter(isUpcomingExpense) : rows;
-  const totalPayable = visibleRows.filter((expense) => expense.status !== "Pago").reduce((sum, expense) => sum + expense.amount, 0);
-  const totalOverdue = visibleRows.filter((expense) => expense.status === "Vencido").reduce((sum, expense) => sum + expense.amount, 0);
-  const totalPaid = visibleRows.filter((expense) => expense.status === "Pago").reduce((sum, expense) => sum + expense.amount, 0);
+  const scopedRows = rows.filter((expense) => (supplierFilter === "Todos os fornecedores" || expense.supplierId === supplierFilter)
+    && (propertyFilter === "Todos os imóveis" || expenseMatchesProperty(expense, propertyFilter, properties, units, portfolios, contracts))
+    && (!dueMonth || expense.dueIso.startsWith(dueMonth)));
+  const visibleRows = upcomingOnly ? scopedRows.filter(isUpcomingExpense) : scopedRows;
+  const totalPayable = visibleRows.filter((expense) => expense.status !== "Pago").reduce((sum, expense) => sum + expense.balance, 0);
+  const totalOverdue = visibleRows.filter((expense) => expense.status === "Vencido").reduce((sum, expense) => sum + expense.balance, 0);
+  const totalPaid = visibleRows.reduce((sum, expense) => sum + Math.max(0, expense.amount - expense.balance), 0);
   const openAccounts = visibleRows.filter((expense) => expense.status !== "Pago").length;
   const overdueAccounts = visibleRows.filter((expense) => expense.status === "Vencido").length;
-  const paidAccounts = visibleRows.filter((expense) => expense.status === "Pago").length;
+  const paidAccounts = visibleRows.filter((expense) => expense.amount > expense.balance).length;
   const nextDue = visibleRows.filter(isUpcomingExpense).length;
-  const totalCommitted = totalPayable + totalPaid;
-  const paymentRate = totalCommitted ? Math.round((totalPaid / totalCommitted) * 100) : 0;
-  const hasExpenseFilters = Boolean(search.trim() || statusFilter !== "Todas" || categoryFilter !== "Todas as categorias" || upcomingOnly || sortKey !== "urgent" || sortDirection !== "asc");
+  const totalCommitted = visibleRows.reduce((sum, expense) => sum + expense.amount, 0);
+  const paymentRate = totalCommitted ? Math.min(100, Math.round((totalPaid / totalCommitted) * 100)) : 0;
+  const hasExpenseFilters = Boolean(search.trim() || statusFilter !== "Todas" || categoryFilter !== "Todas as categorias" || supplierFilter !== "Todos os fornecedores" || propertyFilter !== "Todos os imóveis" || dueMonth || upcomingOnly || sortKey !== "urgent" || sortDirection !== "asc");
   const toggleExpenseStatus = (status: ExpenseStatus) => { setUpcomingOnly(false); setStatusFilter(statusFilter === status ? "Todas" : status); };
   const toggleUpcoming = () => { setUpcomingOnly((current) => !current); setStatusFilter(upcomingOnly ? "Todas" : "Pendente"); };
   const handleExpenseStatusChange = (value: string) => { setUpcomingOnly(false); setStatusFilter(value); };
@@ -2676,6 +2500,9 @@ function ExpensesPage({ rows, total, categories, search, setSearch, statusFilter
     setSearch("");
     setStatusFilter("Todas");
     setCategoryFilter("Todas as categorias");
+    setSupplierFilter("Todos os fornecedores");
+    setPropertyFilter("Todos os imóveis");
+    setDueMonth("");
     setSortKey("urgent");
     setSortDirection("asc");
     setUpcomingOnly(false);
@@ -2699,28 +2526,77 @@ function ExpensesPage({ rows, total, categories, search, setSearch, statusFilter
     setSortDirection(nextDirection);
   };
   return <div className="expenses-page">
-    <PageHeading eyebrow="Contas a pagar" title="Despesas" description="Antecipe vencimentos, controle compromissos e acompanhe pagamentos em uma visão financeira." action="Nova despesa" onAction={onNew} />
+    <PageHeading eyebrow="Gestão financeira" title="Contas a pagar" description="Acompanhe despesas, vencimentos e pagamentos em um só lugar." action={canCreateExpense ? "Nova despesa" : undefined} onAction={canCreateExpense ? onNew : undefined} />
     <section className="expense-command-overview" aria-label="Resumo financeiro das despesas" aria-live="polite">
-      <div className="expense-command-payable"><span>Total a pagar</span><strong>{brl.format(totalPayable)}</strong><small>{openAccounts} {openAccounts === 1 ? "compromisso em aberto" : "compromissos em aberto"}</small><div><span><b>{paymentRate}% pago</b><small>{brl.format(totalPaid)} de {brl.format(totalCommitted)}</small></span><i aria-hidden="true"><b style={{ width: `${paymentRate}%` }} /></i></div></div>
+      <div className="expense-command-payable"><span>Saldo em aberto</span><strong>{brl.format(totalPayable)}</strong><small>{openAccounts} {openAccounts === 1 ? "compromisso em aberto" : "compromissos em aberto"}</small><div><span><b>{paymentRate}% pago</b><small>{brl.format(totalPaid)} de {brl.format(totalCommitted)}</small></span><i aria-hidden="true"><b style={{ width: `${Math.min(100, paymentRate)}%` }} /></i></div></div>
       <button type="button" className="expense-command-card expense-command-overdue" aria-pressed={statusFilter === "Vencido"} onClick={() => toggleExpenseStatus("Vencido")}><span>Em atraso</span><strong>{brl.format(totalOverdue)}</strong><small>{overdueAccounts} {overdueAccounts === 1 ? "despesa vencida" : "despesas vencidas"}</small><span className="structure-overview-icon" aria-hidden="true"><TriangleAlert /></span></button>
-      <button type="button" className="expense-command-card expense-command-paid" aria-pressed={statusFilter === "Pago"} onClick={() => toggleExpenseStatus("Pago")}><span>Total pago</span><strong>{brl.format(totalPaid)}</strong><small>{paidAccounts} {paidAccounts === 1 ? "despesa quitada" : "despesas quitadas"}</small><span className="structure-overview-icon" aria-hidden="true"><CircleCheck /></span></button>
+      <button type="button" className="expense-command-card expense-command-paid" aria-pressed={statusFilter === "Pago"} onClick={() => toggleExpenseStatus("Pago")}><span>Total pago</span><strong>{brl.format(totalPaid)}</strong><small>{paidAccounts} {paidAccounts === 1 ? "despesa com pagamento" : "despesas com pagamentos"}</small><span className="structure-overview-icon" aria-hidden="true"><CircleCheck /></span></button>
       <button type="button" className="expense-command-card expense-command-upcoming" aria-pressed={upcomingOnly} onClick={toggleUpcoming}><span>Próximos 7 dias</span><strong>{nextDue}</strong><small>vencimentos a priorizar</small><span className="structure-overview-icon" aria-hidden="true"><CalendarClock /></span></button>
     </section>
-    <TableSection toolbar={<><SearchBar value={search} onChange={setSearch} placeholder="Buscar por fornecedor, descrição ou despesa" /><FilterSelect label="Filtrar despesas por status" value={statusFilter} onChange={handleExpenseStatusChange} active={statusFilter !== "Todas" || upcomingOnly}><option>Todas</option><option>Pendente</option><option>Pago</option><option>Vencido</option></FilterSelect><FilterSelect label="Filtrar despesas por categoria" value={categoryFilter} onChange={setCategoryFilter} active={categoryFilter !== "Todas as categorias"}><option>Todas as categorias</option>{categories.map((category) => <option key={category}>{category}</option>)}</FilterSelect><FilterSelect label="Ordenar despesas" value={`${sortKey}:${sortDirection}`} onChange={selectSort} active={`${sortKey}:${sortDirection}` !== "urgent:asc"} variant="sort" wide><option value="urgent:asc">Mais urgentes</option><option value="due:asc">Vencimento: mais próximo</option><option value="due:desc">Vencimento: mais distante</option><option value="amount:desc">Valor: maior primeiro</option><option value="amount:asc">Valor: menor primeiro</option><option value="supplier:asc">Fornecedor: A–Z</option><option value="supplier:desc">Fornecedor: Z–A</option><option value="status:asc">Status: críticos primeiro</option><option value="status:desc">Status: pagos primeiro</option></FilterSelect><button type="button" className="secondary-button expense-clear-filters button-with-icon" onClick={clearExpenseFilters} disabled={!hasExpenseFilters}><RotateCcw aria-hidden="true" />Limpar filtros</button><button type="button" className="primary-button expense-mobile-new button-with-icon" onClick={onNew}><Plus aria-hidden="true" />Nova despesa</button></>} footer={<><span>{sortedRows.length} de {total} despesas</span><span>{hasExpenseFilters ? "Resumo do resultado filtrado" : "Visão geral da base"}</span></>}>
+    <TableSection toolbar={
+      <>
+        <SearchBar value={search} onChange={setSearch} placeholder="Buscar por fornecedor, descrição ou despesa" />
+        <FilterSelect label="Filtrar despesas por situação" value={statusFilter} onChange={handleExpenseStatusChange} active={statusFilter !== "Todas" || upcomingOnly}>
+          <option>Todas</option><option value="Pendente">Em aberto</option><option>Pago</option><option>Vencido</option>
+        </FilterSelect>
+        <FilterSelect label="Filtrar despesas por categoria" value={categoryFilter} onChange={setCategoryFilter} active={categoryFilter !== "Todas as categorias"}>
+          <option>Todas as categorias</option>{categories.map((category) => <option key={category}>{category}</option>)}
+        </FilterSelect>
+        <FilterSelect label="Filtrar por fornecedor" value={supplierFilter} onChange={setSupplierFilter} active={supplierFilter !== "Todos os fornecedores"}>
+          <option>Todos os fornecedores</option>{suppliers.map((supplier) => <option key={supplier.databaseId} value={supplier.databaseId}>{supplier.name}</option>)}
+        </FilterSelect>
+        <FilterSelect label="Filtrar por imóvel" value={propertyFilter} onChange={setPropertyFilter} active={propertyFilter !== "Todos os imóveis"}>
+          <option>Todos os imóveis</option>{properties.map((property) => <option key={property.databaseId}>{property.name}</option>)}
+        </FilterSelect>
+        <label className={`expense-month-filter ${dueMonth ? "is-active" : ""}`}><span>Vencimento</span><input type="month" aria-label="Filtrar vencimentos por período" value={dueMonth} onChange={(event) => setDueMonth(event.target.value)} /></label>
+        <FilterSelect label="Ordenar despesas" value={`${sortKey}:${sortDirection}`} onChange={selectSort} active={`${sortKey}:${sortDirection}` !== "urgent:asc"} variant="sort" wide>
+          <option value="urgent:asc">Mais urgentes</option><option value="due:asc">Vencimento: mais próximo</option><option value="due:desc">Vencimento: mais distante</option><option value="amount:desc">Valor: maior primeiro</option><option value="amount:asc">Valor: menor primeiro</option><option value="supplier:asc">Fornecedor: A–Z</option><option value="supplier:desc">Fornecedor: Z–A</option><option value="status:asc">Status: críticos primeiro</option><option value="status:desc">Status: pagos primeiro</option>
+        </FilterSelect>
+        <button type="button" className="secondary-button expense-clear-filters button-with-icon" onClick={clearExpenseFilters} disabled={!hasExpenseFilters}><RotateCcw aria-hidden="true" />Limpar filtros</button>
+        {canCreateExpense && <button type="button" className="primary-button expense-mobile-new button-with-icon" onClick={onNew}><Plus aria-hidden="true" />Nova despesa</button>}
+      </>
+    } footer={<><span>{sortedRows.length} de {total} despesas</span><span>{hasExpenseFilters ? "Resumo do resultado filtrado" : "Visão geral da base"}</span></>}>
       {sortedRows.length > 0 ? <div className="expense-ledger" aria-label="Despesas cadastradas">{sortedRows.map((expense) => {
         const timing = expenseTiming(expense);
+        const propertyLabel = expensePropertyLabel(expense, properties, units, portfolios, contracts);
+        const propertyContext = !expense.allocationType || expense.allocationType === "Geral da operação" ? "Despesa comum" : `${expense.allocationType} · ${propertyLabel}`;
+        const remaining = expense.status === "Pago" ? 0 : expense.balance;
+        const paidAmount = Math.max(0, expense.amount - expense.balance);
         const stateClass = expense.status === "Vencido" ? "expense-ledger-overdue" : timing ? "expense-ledger-soon" : expense.status === "Pago" ? "expense-ledger-paid" : "expense-ledger-pending";
-        return <button type="button" className={`expense-ledger-row ${stateClass}`} key={expense.id} onClick={() => onOpen(expense)} aria-label={`Abrir despesa ${expense.id}, ${expense.status}`}>
+        return <button type="button" className={`expense-ledger-row ${stateClass}`} key={expense.id} onClick={() => onOpen(expense)} aria-label={`Abrir despesa ${expense.id}, ${expense.status === "Pendente" ? "em aberto" : expense.status}`}>
           <span className="expense-ledger-marker" aria-hidden="true" />
           <span className="expense-ledger-identity"><span><strong>{expense.id}</strong><small>{expense.category}</small></span><ExpenseStatusBadge status={expense.status} /></span>
-          <span className="expense-ledger-context"><small>Fornecedor / beneficiário</small><strong>{expense.supplier}</strong><span>{expense.description}</span></span>
+          <span className="expense-ledger-context"><small>Fornecedor / beneficiário</small><strong>{expense.supplier}</strong><span>{expense.description}</span><em className="expense-ledger-property">{propertyContext}</em></span>
           <span className="expense-ledger-due"><small>Vencimento</small><strong>{expense.dueDate}</strong><span className={expense.status === "Vencido" ? "timing-overdue" : "timing-soon"}>{timing || (expense.status === "Pago" ? `Pago em ${expense.paidDate}` : "Dentro do prazo")}</span></span>
-          <span className="expense-ledger-value"><small>Valor da despesa</small><strong>{brl.format(expense.amount)}</strong><span>{expense.status === "Pago" ? "Compromisso quitado" : "Pagamento pendente"}</span></span>
+          <span className="expense-ledger-value"><small>{remaining > 0 ? "Saldo restante" : "Valor pago"}</small><strong>{brl.format(remaining > 0 ? remaining : paidAmount)}</strong><span>{remaining === 0 ? `Quitado · ${brl.format(expense.amount)}` : paidAmount > 0 ? `${brl.format(paidAmount)} pagos · ${brl.format(expense.amount)} total` : `Valor integral · ${brl.format(expense.amount)}`}</span></span>
           <span className="expense-ledger-arrow" aria-hidden="true"><ArrowRight /></span>
         </button>;
-      })}</div> : <EmptyState filtered={hasExpenseFilters} entity="despesa" mark="DE" tone="expense" eyebrow="Controle financeiro" title="Registre o primeiro compromisso" description="Inclua uma despesa para antecipar vencimentos e acompanhar o ciclo de pagamentos da operação." action="Nova despesa" onAction={onNew} onClear={clearExpenseFilters} />}
+      })}</div> : <EmptyState filtered={hasExpenseFilters} entity="despesa" mark="DE" tone="expense" eyebrow="Controle financeiro" title="Registre a primeira despesa" description="Inclua uma despesa para acompanhar seus vencimentos e pagamentos nesta página." action={canCreateExpense ? "Nova despesa" : undefined} onAction={canCreateExpense ? onNew : undefined} onClear={clearExpenseFilters} />}
     </TableSection>
   </div>;
+}
+
+function expensePropertyLabel(expense: Expense, properties: Property[], units: Unit[], portfolios: Portfolio[], contracts: Contract[]) {
+  const reference = expense.allocationId;
+  if (expense.allocationType === "Imóvel") return properties.find((property) => property.id === reference || property.databaseId === reference)?.name ?? reference ?? "Imóvel não identificado";
+  if (expense.allocationType === "Unidade") {
+    const unit = units.find((item) => item.id === reference || item.databaseId === reference);
+    return unit ? `${unit.property} · ${unit.name}` : reference ?? "Unidade não identificada";
+  }
+  if (expense.allocationType === "Carteira") return portfolios.find((item) => item.id === reference || item.databaseId === reference)?.name ?? reference ?? "Carteira não identificada";
+  if (expense.allocationType === "Contrato") return contracts.find((item) => item.id === reference || item.databaseId === reference)?.property ?? reference ?? "Contrato não identificado";
+  return "Operação geral";
+}
+
+function expenseMatchesProperty(expense: Expense, propertyName: string, properties: Property[], units: Unit[], portfolios: Portfolio[], contracts: Contract[]) {
+  if (expense.allocationType === "Imóvel") return properties.some((property) => property.name === propertyName && (property.id === expense.allocationId || property.databaseId === expense.allocationId));
+  if (expense.allocationType === "Unidade") return units.some((unit) => (unit.id === expense.allocationId || unit.databaseId === expense.allocationId) && unit.property === propertyName);
+  if (expense.allocationType === "Carteira") {
+    const portfolio = portfolios.find((item) => item.id === expense.allocationId || item.databaseId === expense.allocationId);
+    return Boolean(portfolio && properties.some((property) => property.name === propertyName && property.portfolio === portfolio.name));
+  }
+  if (expense.allocationType === "Contrato") return contracts.some((contract) => (contract.id === expense.allocationId || contract.databaseId === expense.allocationId) && contract.property === propertyName);
+  return false;
 }
 
 function PortfoliosPage({ portfolios, properties, units, search, setSearch, onNew, onEdit, onViewProperties }: { portfolios: Portfolio[]; properties: Property[]; units: Unit[]; search: string; setSearch: (value: string) => void; onNew: () => void; onEdit: (portfolio: Portfolio) => void; onViewProperties: (portfolio: Portfolio) => void }) {
@@ -3372,7 +3248,7 @@ function ContractEditModal({ contract, onClose, onSave }: { contract: Contract; 
   </div>;
 }
 
-function ExpenseDrawer({ expense, onClose, onStatusChange }: { expense: Expense; onClose: () => void; onStatusChange: (status: ExpenseStatus, paidIso: string) => void }) {
+function ExpenseDrawer({ expense, supplierOptions, onSupplierChange, canRegisterPayment, canReversePayment, onRegisterPayment, onReversePayment, onClose, onStatusChange }: { expense: Expense; supplierOptions: SupplierRecord[]; onSupplierChange?: (id: string) => Promise<void>; canRegisterPayment: boolean; canReversePayment: boolean; onRegisterPayment: () => void; onReversePayment: (paymentId: string, amount: number) => void; onClose: () => void; onStatusChange: (status: ExpenseStatus, paidIso: string) => void }) {
   const timing = expenseTiming(expense);
   const [status, setStatus] = useState<ExpenseStatus>(expense.status);
   const [paidIso, setPaidIso] = useState(expense.status === "Pago" ? DEMO_DATE_ISO : "");
@@ -3392,14 +3268,53 @@ function ExpenseDrawer({ expense, onClose, onStatusChange }: { expense: Expense;
         <div><span>Situação</span><strong>{expense.status}</strong><small>{timing || (expense.status === "Pago" ? "Pagamento concluído" : "Dentro do prazo")}</small></div>
       </section>
       <section className="expense-detail-timeline" aria-labelledby="expense-timeline-title"><header><div><span>Agenda financeira</span><h3 id="expense-timeline-title">Vencimento e pagamento</h3></div>{timing && <b className={expense.status === "Vencido" ? "expense-timeline-overdue" : "expense-timeline-soon"}>{timing}</b>}</header><div><span className="expense-timeline-due"><i aria-hidden="true" /><small>Vencimento</small><strong>{expense.dueDate}</strong></span><i aria-hidden="true" /><span className={expense.status === "Pago" ? "expense-timeline-complete" : ""}><i aria-hidden="true" /><small>Pagamento</small><strong>{expense.paidDate ?? "Ainda não realizado"}</strong></span></div></section>
+      <section className="expense-payment-history-panel" aria-labelledby="expense-payment-history-title"><header><div><p className="eyebrow">Baixas persistidas</p><h3 id="expense-payment-history-title">Histórico de pagamentos</h3></div>{canRegisterPayment && expense.balance > 0 && <button type="button" className="primary-button button-with-icon" onClick={onRegisterPayment}><Plus aria-hidden="true" />Registrar pagamento</button>}</header>{expense.paymentHistory?.length ? <ol>{[...expense.paymentHistory].sort((first, second) => second.dateIso.localeCompare(first.dateIso)).map((payment) => <li key={payment.id} className={payment.isReversal ? "is-reversal" : payment.reversedById ? "is-reversed" : ""}><span className="expense-payment-history-mark" aria-hidden="true">{payment.isReversal ? <RotateCcw /> : payment.reversedById ? <X /> : <Check />}</span><span className="expense-payment-history-copy"><strong>{payment.isReversal ? "Estorno registrado" : payment.reversedById ? "Pagamento estornado" : "Pagamento realizado"}</strong><small>{[formatExpenseDate(payment.dateIso), payment.method, payment.note, payment.reversalReason ? `Motivo: ${payment.reversalReason}` : ""].filter(Boolean).join(" · ")}</small></span><b>{brl.format(payment.amount)}</b>{canReversePayment && !payment.isReversal && !payment.reversedById && <button type="button" className="expense-payment-reverse" onClick={() => onReversePayment(payment.id, payment.amount)}>Estornar</button>}</li>)}</ol> : <p className="expense-payment-history-empty">Ainda não há pagamentos registrados para esta conta.</p>}</section>
       <dl className="detail-list registry-detail-list"><div><dt>Competência</dt><dd>{expense.competence || "Não informada"}</dd></div><div><dt>Alocação</dt><dd>{expense.allocationType || "Geral da operação"}{expense.allocationId ? ` · ${expense.allocationId}` : ""}</dd></div><div><dt>Documento</dt><dd>{[expense.documentType, expense.documentNumber].filter(Boolean).join(" · ") || "Não informado"}{expense.issueDate ? ` · emitido em ${formatExpenseDate(expense.issueDate)}` : ""}</dd></div><div><dt>Lançamento</dt><dd>{expense.entryType || "Única"}{expense.recurrence ? ` · ${expense.recurrence}` : ""}</dd></div><div><dt>Previsão</dt><dd>{expense.plannedDate ? formatExpenseDate(expense.plannedDate) : "Não informada"}</dd></div><div><dt>Pagamento</dt><dd>{[expense.paymentMethod, expense.financialAccount].filter(Boolean).join(" · ") || (expense.paidDate ? `Registrado em ${expense.paidDate}` : "Ainda não realizado")}</dd></div><div><dt>Anexo</dt><dd>{expense.attachmentName || "Não anexado"}</dd></div></dl>
       {expense.notes && <p className="detail-note">{expense.notes}</p>}
       {expense.status === "Vencido" && <aside className="expense-alert"><span>!</span><div><strong>Pagamento em atraso</strong><p>Esta despesa está vencida e precisa de acompanhamento.</p></div></aside>}
       {expense.status === "Pendente" && timing && <aside className="expense-alert expense-alert-soon"><span>•</span><div><strong>Vencimento próximo</strong><p>Priorize a conferência desta despesa.</p></div></aside>}
+      {onSupplierChange && <SupplierLinkEditor key={expense.supplierId} locked={expense.supplierLocked} suppliers={supplierOptions} currentId={expense.supplierId} currentName={expense.supplier} onSave={onSupplierChange} />}
       <section className="expense-status-editor" aria-labelledby="expense-status-title"><div><h3 id="expense-status-title">Atualizar situação</h3><p>Registre a evolução operacional deste compromisso.</p></div><label>Status<select value={status} onChange={(event) => { const nextStatus = event.target.value as ExpenseStatus; setStatus(nextStatus); if (nextStatus === "Pago" && !paidIso) setPaidIso(DEMO_DATE_ISO); }}><option>Pendente</option><option>Vencido</option><option>Pago</option></select></label>{status === "Pago" && <label>Data do pagamento<input type="date" value={paidIso} onChange={(event) => setPaidIso(event.target.value)} required /></label>}</section>
     </div>
-    <footer className="drawer-footer expense-detail-footer"><button type="button" className="secondary-button" onClick={onClose}>Fechar</button><button type="button" className="primary-button button-with-icon" disabled={!statusChanged || (status === "Pago" && !paidIso)} onClick={() => onStatusChange(status, paidIso)}><CircleCheck aria-hidden="true" />Salvar status</button></footer>
+    <footer className="drawer-footer expense-detail-footer"><button type="button" className="secondary-button" onClick={onClose}>Fechar</button><button type="button" className="primary-button button-with-icon" disabled={!statusChanged || (status === "Pago" && !paidIso) || (status === "Pago" && expense.status !== "Pago" && !canRegisterPayment) || (status !== "Pago" && expense.status === "Pago" && !canReversePayment)} onClick={() => onStatusChange(status, paidIso)}><CircleCheck aria-hidden="true" />Salvar status</button></footer>
   </aside></div>;
+}
+
+function ExpensePaymentDialog({ state, onClose, onRegister, onReverse }: { state: ExpensePaymentDialogState; onClose: () => void; onRegister: (data: { dateIso: string; amount: number; method: string; note: string }) => Promise<void>; onReverse: (reason: string) => Promise<void> }) {
+  const [dateIso, setDateIso] = useState(DEMO_DATE_ISO);
+  const [amount, setAmount] = useState(state.mode === "register" ? state.expense.balance.toFixed(2) : "");
+  const [method, setMethod] = useState("Transferência bancária");
+  const [note, setNote] = useState("");
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const isRegister = state.mode === "register";
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (saving) return;
+    if (isRegister) {
+      const value = Number(amount);
+      if (!dateIso) { setError("Informe a data do pagamento."); return; }
+      if (!Number.isFinite(value) || value <= 0) { setError("Informe um valor maior que zero."); return; }
+      if (value > state.expense.balance + 0.001) { setError(`O pagamento não pode superar o saldo de ${brl.format(state.expense.balance)}.`); return; }
+    } else if (!reason.trim()) { setError("Informe o motivo do estorno."); return; }
+    setSaving(true); setError("");
+    try {
+      if (isRegister) await onRegister({ dateIso, amount: Number(amount), method, note });
+      else await onReverse(reason);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Não foi possível concluir esta operação."); }
+    finally { setSaving(false); }
+  };
+  return <div className="modal-layer expense-payment-layer" role="dialog" aria-modal="true" aria-label={isRegister ? "Registrar pagamento de despesa" : "Estornar pagamento de despesa"}><button type="button" className="drawer-backdrop" onClick={onClose} aria-label="Fechar formulário" /><form className="entity-modal expense-payment-modal" onSubmit={handleSubmit}>
+    <header className="entity-form-hero"><span className="entity-form-mark" aria-hidden="true">{isRegister ? "PG" : "ES"}</span><div><h2>{isRegister ? "Registrar pagamento" : "Estornar pagamento"}</h2><span>{state.expense.id} · {state.expense.supplier}</span></div><b>{isRegister ? "Baixa manual" : "Reversão auditada"}</b><button type="button" className="close-button" onClick={onClose} aria-label="Fechar formulário"><X aria-hidden="true" /></button></header>
+    <div className="entity-modal-body expense-payment-body">
+      <div className="expense-payment-context"><span>{isRegister ? "Saldo atual" : "Pagamento selecionado"}</span><strong>{brl.format(isRegister ? state.expense.balance : state.paymentAmount)}</strong><small>{state.expense.description}</small></div>
+      {isRegister ? <div className="form-grid"><label>Data do pagamento<input type="date" value={dateIso} onChange={(event) => setDateIso(event.target.value)} required /></label><label>Valor pago<input type="number" inputMode="decimal" min="0.01" max={state.expense.balance} step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} required /></label><label className="full-field">Forma de pagamento<select value={method} onChange={(event) => setMethod(event.target.value)} required>{["Boleto bancário", "Pix", "Transferência bancária"].map((option) => <option key={option}>{option}</option>)}</select></label><label className="full-field">Observações (opcional)<textarea value={note} onChange={(event) => setNote(event.target.value)} rows={3} placeholder="Referência ou observação sobre esta baixa" /></label></div>
+        : <label className="expense-payment-reason">Motivo do estorno<textarea value={reason} onChange={(event) => setReason(event.target.value)} rows={4} maxLength={500} required placeholder="Explique por que este pagamento deve ser estornado" /><small>O estorno ficará no histórico da conta para auditoria.</small></label>}
+      {error && <p className="inline-field-error" role="alert"><TriangleAlert aria-hidden="true" />{error}</p>}
+    </div>
+    <footer className="drawer-footer expense-payment-footer"><button type="button" className="secondary-button" onClick={onClose} disabled={saving}>Cancelar</button><button type="submit" className="primary-button button-with-icon" disabled={saving} aria-busy={saving}>{saving ? "Salvando…" : isRegister ? <><CircleCheck aria-hidden="true" />Confirmar pagamento</> : <><RotateCcw aria-hidden="true" />Confirmar estorno</>}</button></footer>
+  </form></div>;
 }
 
 function ReportExportModal({ initialPortfolio, portfolioOptions, propertyOptions, tenantOptions, chargeOptions, onClose, onExported }: { initialPortfolio: string; portfolioOptions: Portfolio[]; propertyOptions: Property[]; tenantOptions: Tenant[]; chargeOptions: Charge[]; onClose: () => void; onExported: (filename: string) => void }) {
@@ -3714,7 +3629,7 @@ function EntityFormSection({ index, title, description, children, className = ""
   return <section className={`entity-form-section full-field ${className}`} hidden={hidden}>{!hideHeader && <header><span>{index}</span><div><h3>{title}</h3><p>{description}</p></div></header>}<div className="entity-form-section-fields">{children}</div></section>;
 }
 
-function EntityForm({ kind, portfolio, property, unit, tenant, documents: initialDocuments = [], categorizedDocuments: initialCategorizedDocuments = createEmptyCategorizedDocuments(), chargeSourceContract, portfolioOptions, propertyOptions, unitOptions, tenantOptions, agencyOptions, contractOptions, chargeOptions, supplierOptions = [], onClose, onSave }: { kind: Exclude<FormKind, null>; portfolio?: Portfolio | null; property?: Property | null; unit?: Unit | null; tenant?: Tenant | null; documents?: LocalDocument[]; categorizedDocuments?: CategorizedDocuments; chargeSourceContract?: Contract | null; portfolioOptions: Portfolio[]; propertyOptions: Property[]; unitOptions: Unit[]; tenantOptions: Tenant[]; agencyOptions: RealEstateAgency[]; contractOptions: Contract[]; chargeOptions: Charge[]; supplierOptions?: string[]; onClose: () => void; onSave: (data: FormData, documents?: FormDocuments) => void | Promise<void> }) {
+function EntityForm({ kind, portfolio, property, unit, tenant, documents: initialDocuments = [], categorizedDocuments: initialCategorizedDocuments = createEmptyCategorizedDocuments(), chargeSourceContract, portfolioOptions, propertyOptions, unitOptions, tenantOptions, agencyOptions, contractOptions, chargeOptions, supplierOptions = [], onClose, onSave }: { kind: Exclude<FormKind, null>; portfolio?: Portfolio | null; property?: Property | null; unit?: Unit | null; tenant?: Tenant | null; documents?: LocalDocument[]; categorizedDocuments?: CategorizedDocuments; chargeSourceContract?: Contract | null; portfolioOptions: Portfolio[]; propertyOptions: Property[]; unitOptions: Unit[]; tenantOptions: Tenant[]; agencyOptions: RealEstateAgency[]; contractOptions: Contract[]; chargeOptions: Charge[]; supplierOptions?: SupplierRecord[]; onClose: () => void; onSave: (data: FormData, documents?: FormDocuments) => void | Promise<void> }) {
   const initialUnitType = unit?.unitType || UNIT_TYPE_OPTIONS.find((type) => unit?.name.startsWith(`${type.replace(" comercial", "")} `)) || "Sala comercial";
   const initialUnitCode = unit?.code ?? unit?.name.replace(new RegExp(`^${initialUnitType.replace(" comercial", "")}\\s+`, "i"), "") ?? "";
   const initialChargeContract = chargeSourceContract ?? contractOptions[0];
@@ -4323,7 +4238,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
     {supportsDocumentTopics && <div className="full-field property-step property-step-3" hidden={propertyStep !== 3}><CategorizedDocumentManager documents={categorizedDocuments} onChange={setCategorizedDocuments} onRemove={handleDocumentRemoval} /></div>}
     {kind === "expense" && <>
       <EntityFormSection index="01" title="Origem e classificação" description="Vincule a obrigação a um fornecedor e a uma classificação consistente." className="expense-step expense-step-1" hidden={expenseStep !== 1} hideHeader>
-        <label>Fornecedor / beneficiário<span className="portfolio-input-control"><input name="expenseSupplier" list="expense-supplier-options" placeholder="Busque ou informe o fornecedor" required /><BriefcaseBusiness aria-hidden="true" /></span><datalist id="expense-supplier-options">{supplierOptions.map((supplier) => <option value={supplier} key={supplier} />)}</datalist></label>
+        <label>Fornecedor cadastrado<SupplierSelect name="expenseSupplier" required defaultValue="" suppliers={supplierOptions} />{supplierOptions.length === 0 && <small>Cadastre o fornecedor em Financeiro &gt; Fornecedores antes de lançar a despesa.</small>}</label>
         <label>Categoria<span className="portfolio-input-control"><select name="expenseCategory" required>{EXPENSE_CATEGORY_OPTIONS.map((category) => <option key={category}>{category}</option>)}</select><SlidersHorizontal aria-hidden="true" /></span></label>
         <label className="full-field">Descrição<span className="portfolio-input-control"><input name="expenseDescription" placeholder="Origem ou finalidade da despesa" required /><ReceiptText aria-hidden="true" /></span></label>
         <label className={expenseAllocationOptions.length > 0 ? undefined : "full-field"}>Alocação<span className="portfolio-input-control"><select name="expenseAllocationType" value={expenseAllocationType} onChange={(event) => setExpenseAllocationType(event.target.value)}><option>Geral da operação</option><option>Carteira</option><option>Imóvel</option><option>Unidade</option><option>Contrato</option></select><Landmark aria-hidden="true" /></span></label>
@@ -4347,7 +4262,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
         <label className="full-field">Observações<span className="portfolio-input-control"><textarea name="expenseNotes" rows={3} /><ClipboardList aria-hidden="true" /></span></label>
         <p className="form-help full-field">O status será calculado pela data de vencimento e pelas baixas registradas.</p>
       </EntityFormSection>
-      {expenseStep === 4 && <section className="portfolio-review-screen full-field" aria-labelledby="expense-review-title"><header><p className="eyebrow">Validação dos dados</p><h3 id="expense-review-title">Confira a despesa antes de criar</h3><p>Revise as informações e volte a qualquer etapa para corrigir o que for necessário.</p></header><div className="portfolio-review-grid"><div><div><span>Origem e classificação</span><strong>{expenseReviewValue(expenseReview.expenseSupplier)}</strong><small>{expenseReviewValue(expenseReview.expenseCategory)} · {expenseReviewValue(expenseReview.expenseAllocationType)}</small><small>{expenseReviewValue(expenseReview.expenseDescription)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setExpenseStep(1)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Condições financeiras</span><strong>{expenseReview.expenseAmount?.trim() ? brl.format(Number(expenseReview.expenseAmount)) : "Não informado"}</strong><small>Competência {expenseReviewValue(expenseReview.expenseCompetence)}</small><small>Vencimento {expenseReviewValue(expenseReview.expenseDueDate)} · {expenseReviewValue(expenseReview.expenseEntryType)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setExpenseStep(2)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Documento e pagamento</span><strong>{expenseAlreadyPaid ? "Já paga" : "Em aberto"}</strong><small>Documento: {expenseReviewValue(expenseReview.expenseDocumentType, "Não informado")}</small><small>Anexo: {expenseAttachmentName || "Não anexado"}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setExpenseStep(3)}><PencilLine aria-hidden="true" />Editar</button></div></div></section>}
+      {expenseStep === 4 && <section className="portfolio-review-screen full-field" aria-labelledby="expense-review-title"><header><p className="eyebrow">Validação dos dados</p><h3 id="expense-review-title">Confira a despesa antes de criar</h3><p>Revise as informações e volte a qualquer etapa para corrigir o que for necessário.</p></header><div className="portfolio-review-grid"><div><div><span>Origem e classificação</span><strong>{expenseReviewValue(supplierOptions.find(supplier => supplier.databaseId === expenseReview.expenseSupplier)?.name)}</strong><small>{expenseReviewValue(expenseReview.expenseCategory)} · {expenseReviewValue(expenseReview.expenseAllocationType)}</small><small>{expenseReviewValue(expenseReview.expenseDescription)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setExpenseStep(1)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Condições financeiras</span><strong>{expenseReview.expenseAmount?.trim() ? brl.format(Number(expenseReview.expenseAmount)) : "Não informado"}</strong><small>Competência {expenseReviewValue(expenseReview.expenseCompetence)}</small><small>Vencimento {expenseReviewValue(expenseReview.expenseDueDate)} · {expenseReviewValue(expenseReview.expenseEntryType)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setExpenseStep(2)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Documento e pagamento</span><strong>{expenseAlreadyPaid ? "Já paga" : "Em aberto"}</strong><small>Documento: {expenseReviewValue(expenseReview.expenseDocumentType, "Não informado")}</small><small>Anexo: {expenseAttachmentName || "Não anexado"}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setExpenseStep(3)}><PencilLine aria-hidden="true" />Editar</button></div></div></section>}
     </>}
     {kind === "contract" && <>
       <EntityFormSection index="01" title="Vínculos" description="Selecione carteira, imóvel, ao menos uma unidade disponível e locatário." className="contract-step contract-step-1" hidden={contractStep !== 1} hideHeader>

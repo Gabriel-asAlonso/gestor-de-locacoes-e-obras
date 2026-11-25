@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
 import { and, asc, desc, eq } from 'drizzle-orm';
-import { cobranca_itens, cobrancas, contratos, despesas, documento_imovel_vinculos, documento_vinculos, documentos, imoveis, locatarios, negociacoes, recebimentos, unidades } from '../../db/schema.ts';
+import { cobranca_itens, cobrancas, contratos, despesas, documento_imovel_vinculos, documento_vinculos, documentos, imoveis, locatarios, negociacoes, recebimentos, unidades, pagamentos_despesa } from '../../db/schema.ts';
 import { loadConfig } from '../config/env.ts';
 import { BusinessRuleError, NotFoundError, ValidationError } from '../common/errors.ts';
 import { withRead, withTransaction, type Audit, type WriteContext, type WriteDb } from '../database/connection.ts';
@@ -16,12 +16,12 @@ export const PROPERTY_DOCUMENT_TOPICS = [
 ] as const;
 export type PropertyDocumentTopic = (typeof PROPERTY_DOCUMENT_TOPICS)[number];
 
-export const LINKED_DOCUMENT_KINDS = ['unidade', 'locatario', 'contrato', 'cobranca', 'cobranca_item', 'recebimento', 'negociacao', 'despesa'] as const;
+export const LINKED_DOCUMENT_KINDS = ['unidade', 'locatario', 'contrato', 'cobranca', 'cobranca_item', 'recebimento', 'negociacao', 'despesa', 'pagamento_despesa'] as const;
 export type LinkedDocumentKind = (typeof LINKED_DOCUMENT_KINDS)[number];
 export type LinkedDocumentTarget = { kind: LinkedDocumentKind; id: string; cobrancaId?: string };
 const LINKED_DOCUMENT_ROLE: Record<LinkedDocumentKind, typeof documento_vinculos.$inferInsert.papel> = {
   unidade: 'anexo', locatario: 'anexo', contrato: 'contrato_assinado', cobranca: 'anexo',
-  cobranca_item: 'documento_suporte', recebimento: 'comprovante', negociacao: 'acordo', despesa: 'anexo',
+  cobranca_item: 'documento_suporte', recebimento: 'comprovante', negociacao: 'acordo', despesa: 'anexo', pagamento_despesa: 'comprovante',
 };
 const SINGLE_DOCUMENT_KINDS = new Set<LinkedDocumentKind>(['contrato', 'cobranca_item', 'recebimento', 'negociacao', 'despesa']);
 
@@ -164,6 +164,7 @@ function targetLinkCondition(target: LinkedDocumentTarget) {
     case 'recebimento': return eq(documento_vinculos.recebimento_id, target.id);
     case 'negociacao': return eq(documento_vinculos.negociacao_id, target.id);
     case 'despesa': return eq(documento_vinculos.despesa_id, target.id);
+    case 'pagamento_despesa': return eq(documento_vinculos.pagamento_despesa_id, target.id);
   }
 }
 
@@ -183,6 +184,7 @@ async function assertLinkedDocumentTarget(target: LinkedDocumentTarget) {
       case 'recebimento': return (await db.select({ id: recebimentos.id }).from(recebimentos).where(eq(recebimentos.id, target.id)).limit(1)).length > 0;
       case 'negociacao': return (await db.select({ id: negociacoes.id }).from(negociacoes).where(eq(negociacoes.id, target.id)).limit(1)).length > 0;
       case 'despesa': return (await db.select({ id: despesas.id }).from(despesas).where(eq(despesas.id, target.id)).limit(1)).length > 0;
+      case 'pagamento_despesa': return (await db.select({ id: pagamentos_despesa.id }).from(pagamentos_despesa).where(eq(pagamentos_despesa.id, target.id)).limit(1)).length > 0;
     }
   });
   if (!exists) throw new NotFoundError('Registro não encontrado para vincular o documento.');
@@ -255,6 +257,10 @@ export async function documentReadPermissions(documentId: string) {
   if (genericLinks.some((link) => link.recebimentoId)) permissions.add(PERMISSIONS.RECEBIMENTOS_LER);
   if (genericLinks.some((link) => link.negociacaoId)) permissions.add(PERMISSIONS.NEGOCIACOES_LER);
   if (genericLinks.some((link) => link.despesaId || link.pagamentoId)) permissions.add(PERMISSIONS.DESPESAS_LER);
+  for (const link of genericLinks) {
+    const [expense] = link.despesaId ? await withRead(db => db.select({ origem: despesas.origem }).from(despesas).where(eq(despesas.id, link.despesaId!)).limit(1)) : link.pagamentoId ? await withRead(db => db.select({ origem: despesas.origem }).from(pagamentos_despesa).innerJoin(despesas, eq(despesas.id, pagamentos_despesa.despesa_id)).where(eq(pagamentos_despesa.id, link.pagamentoId!)).limit(1)) : [];
+    if (expense?.origem === 'contratacao_obra') permissions.add(PERMISSIONS.OBRAS_LER);
+  }
   if (genericLinks.some((link) => link.diarioId)) permissions.add(PERMISSIONS.OBRAS_LER);
   if (!permissions.size) throw new NotFoundError('Documento não encontrado.');
   return [...permissions];

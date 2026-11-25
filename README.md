@@ -1,40 +1,68 @@
-# Locações e Recebíveis — Módulo 1
+# Locações e Recebíveis
 
-Sistema para gestão de carteiras, imóveis, unidades, locatários, contratos, cobranças, recebimentos, despesas e obras. Os cadastros e operações são atendidos por uma API Hono com banco SQLite; a interface React consome essa API e aplica as permissões do usuário autenticado.
+Sistema de gestão de carteiras, imóveis, unidades, locatários, contratos, cobranças, recebimentos, despesas e obras. A interface React consome uma API Hono; os dados operacionais e anexos ficam na instalação local da API, com banco SQLite.
 
 ## Requisitos
 
-- Node.js `>= 24.15.0`
-- npm
-- Espaço para dependências, banco local e arquivos enviados
+- Node.js 24.15.0 ou superior e npm.
+- Bash/WSL no Windows para os comandos `npm run build` e `npm run lint` (os scripts usam Bash; o build também usa `timeout` do GNU).
+- Espaço local para dependências, banco e arquivos enviados.
 
-## Instalação local
+## Preparar o ambiente de desenvolvimento
 
-1. Extraia o pacote e abra a pasta no terminal.
-2. Instale as dependências com `npm ci`.
-3. Crie a configuração local a partir de `.env.example` e defina os segredos JWT.
-4. Inicialize o banco com `npm run db:migrate` e crie o administrador com `npm run db:create-admin`.
-5. Em um terminal, inicie a API com `npm run api:dev`.
-6. Em outro, inicie a interface com `npm run dev` e abra o endereço informado (normalmente `http://localhost:5173`).
+```bash
+git clone https://github.com/Gabriel-asAlonso/gestor-de-locacoes-e-obras.git
+cd gestor-de-locacoes-e-obras
+npm ci
+cp .env.example .env
+```
 
-O front encaminha chamadas `/api` para `http://127.0.0.1:3001` no desenvolvimento. Em produção, publique a API Node/SQLite separadamente do front e configure `NEXT_PUBLIC_API_URL` ou um proxy reverso para `/api`.
+No PowerShell, use `Copy-Item .env.example .env` no lugar de `cp`. Preencha no seu `.env` pelo menos `JWT_SECRET`, `JWT_REFRESH_SECRET`, `ADMIN_EMAIL` e `ADMIN_PASSWORD`. Os dois segredos JWT devem ser diferentes e ter no mínimo 32 caracteres. `.env`, banco e uploads são locais e não devem ser enviados ao GitHub. Nunca use dados reais de clientes para testes.
 
-## Operação e dados
+Prepare somente o seu banco local:
 
-- Migrations e uploads pertencem à instalação local e não devem ser versionados nem compartilhados junto do código.
-- A pré-importação é aditiva: registros provisórios permanecem disponíveis para complementação no sistema e não são excluídos automaticamente.
-- Arquivos de imóveis, unidades, locatários, contratos, cobranças, itens, recebimentos, negociações e despesas são persistidos pelo servidor. Arquivos ligados a uma obra podem ser incluídos no Diário da obra.
-- O sistema não cria usuários de teste nem dados operacionais fictícios durante a instalação.
+```bash
+npm run db:migrate
+npm run db:create-admin
+```
 
-## Verificações
+Inicie a API e a interface em terminais separados:
 
-- `npm run api:test` — testes da API e persistência em bancos temporários
-- `npm run test:client` — testes de serviços do cliente
-- `npm run test:db` — migrations e integridade do banco
-- `npm run typecheck:frontend` e `npm run api:typecheck` — validação TypeScript
+```bash
+npm run api:dev
+npm run dev
+```
 
-Em Windows, os wrappers `npm run build` e `npm run lint` dependem de Bash/WSL. Para validar o build localmente sem Bash, use `node node_modules/vite/bin/vite.js build`.
+Abra o endereço informado pelo Vite, normalmente `http://localhost:5173`. Em desenvolvimento, `/api` é encaminhado para `http://127.0.0.1:3001`. Se alguma porta mudar, ajuste `APP_PORT` e `API_PROXY_TARGET` no `.env`.
 
-## Entrega
+## Branches e colaboração
 
-O pacote de entrega é criado somente com a árvore Git limpa por `npm run release:package`. Ele é gerado a partir do commit atual e não inclui banco local, uploads, dados de pré-importação, dependências, arquivos de ambiente ou materiais internos de auditoria.
+| Branch | Uso |
+| --- | --- |
+| `produção` | Retrato da versão liberada. Recebe atualizações da `main` somente após validação. |
+| `main` | Integração do trabalho aprovado. |
+| `arthur` | Branch de trabalho do colaborador Arthur. |
+
+Arthur pode sincronizar sua branch com a `main` e abrir um Pull Request de `arthur` para `main` quando a mudança estiver pronta. Descreva no PR o objetivo, as áreas alteradas, as verificações executadas e qualquer migration ou configuração necessária. O responsável pelo projeto revisa antes da integração. Evite enviar commits diretamente para `produção`; a promoção de versão deve ser feita por PR de `main` para `produção` após os testes e a conferência da instalação.
+
+Para trabalhar em uma mudança isolada sem misturar entregas, crie uma branch curta a partir de `main`, como `feature/nome-da-funcionalidade` ou `fix/nome-do-problema`. Não inclua `.env`, dados de clientes, bancos, uploads, logs, caches ou artefatos de protótipo nos commits.
+
+## Verificações antes do Pull Request
+
+```bash
+npm run typecheck:frontend
+npm run api:typecheck
+npm run api:test
+npm run test:client
+npm run test:db
+```
+
+Em Linux ou WSL, execute também `npm run lint` e `npm run build`. No Windows sem Bash/WSL, o build pode ser conferido com `node node_modules/vite/bin/vite.js build`; isso não substitui o script completo de validação do pacote.
+
+## Implantação e dados
+
+A API Node/SQLite e a interface são publicadas separadamente. Configure `NEXT_PUBLIC_API_URL` no build ou um proxy reverso para `/api`. Consulte [instruções de instalação](INSTRUCOES-DE-INSTALACAO.md) e [guia de deploy](deploy/README.md) para instalação, backup, atualização e reversão.
+
+Migrations de estrutura ficam em `drizzle/` e são versionadas. O banco de cada instalação, uploads, credenciais e lotes de pré-importação não são versionados. A pré-importação é aditiva: registros provisórios permanecem disponíveis para complementação e não são excluídos automaticamente. A instalação não cria usuários de teste nem dados operacionais fictícios.
+
+O pacote de entrega é gerado a partir de uma árvore Git limpa com `npm run release:package`. Ele usa o commit atual e exclui banco, uploads, dependências, arquivos de ambiente e materiais internos.

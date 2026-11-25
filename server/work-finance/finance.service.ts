@@ -1,5 +1,5 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
-import { aporte_cotas, aporte_pagamentos, aportes, despesas, obra_ajustes_caixa, obra_alocacoes_equipe, obra_contratacoes, obras, pagamentos_despesa } from '../../db/schema.ts';
+import { aporte_cotas, aporte_pagamentos, aportes, despesas, fornecedores, obra_ajustes_caixa, obra_alocacoes_equipe, obra_contratacoes, obras, pagamentos_despesa } from '../../db/schema.ts';
 import { fromHundredths, toHundredths } from '../../db/fixed-point.ts';
 import { nextCode } from '../common/codes.ts';
 import { BusinessRuleError, NotFoundError } from '../common/errors.ts';
@@ -24,8 +24,12 @@ export async function workFinance(obraId: string) {
         .where(and(eq(obra_alocacoes_equipe.obra_id, obraId), isNull(obra_alocacoes_equipe.removida_em))),
       db.select({ id: despesas.id, valor: despesas.valor }).from(obra_contratacoes).innerJoin(despesas, eq(despesas.id, obra_contratacoes.despesa_id))
         .where(eq(obra_contratacoes.obra_id, obraId)),
-      db.select({ valor: pagamentos_despesa.valor, estornoDeId: pagamentos_despesa.estorno_de_id }).from(pagamentos_despesa)
+      db.select({ id: pagamentos_despesa.id, codigo: pagamentos_despesa.codigo, data: pagamentos_despesa.data_pagamento,
+        valor: pagamentos_despesa.valor, estornoDeId: pagamentos_despesa.estorno_de_id,
+        descricao: despesas.descricao, fornecedor: fornecedores.nome, origemId: obra_contratacoes.codigo }).from(pagamentos_despesa)
         .innerJoin(obra_contratacoes, eq(obra_contratacoes.despesa_id, pagamentos_despesa.despesa_id))
+        .innerJoin(despesas, eq(despesas.id, pagamentos_despesa.despesa_id))
+        .innerJoin(fornecedores, eq(fornecedores.id, despesas.fornecedor_id))
         .where(eq(obra_contratacoes.obra_id, obraId)),
       db.select({ id: aporte_cotas.id, nome: aporte_cotas.nome_socio_pactuado, descricao: aportes.descricao, aporteCodigo: aportes.codigo })
         .from(aporte_cotas).innerJoin(aportes, eq(aportes.id, aporte_cotas.aporte_id)).where(eq(aportes.obra_id, obraId)),
@@ -59,7 +63,13 @@ export async function workFinance(obraId: string) {
     return { obraId, equipeCusto: money(teamCost), fornecedoresContratado: money(contracted),
       fornecedoresPago: money(supplierPaid), fornecedoresPendente: money(contracted - supplierPaid),
       aportesRecebidos: money(contributionNet), ajustesLiquidos: money(adjustmentNet),
-      caixaDisponivel: money(contributionNet + adjustmentNet - supplierPaid), entradas: entries };
+      caixaDisponivel: money(contributionNet + adjustmentNet - supplierPaid), entradas: entries,
+      movimentacoes: [...entries, ...supplierPayments.map(row => ({
+        id: row.id, codigo: row.codigo ?? row.id.slice(0, 8), tipo: 'pagamento' as const,
+        descricao: `${row.estornoDeId ? 'Estorno de pagamento' : 'Pagamento'} · ${row.descricao}`,
+        parte: row.fornecedor, valor: money(row.estornoDeId ? cents(row.valor) : -cents(row.valor)),
+        data: row.data, origemId: row.origemId, estornoDeId: row.estornoDeId,
+      }))].sort((a, b) => b.data.localeCompare(a.data) || a.id.localeCompare(b.id)) };
   });
 }
 

@@ -32,7 +32,7 @@ test('financeiro: alocação é compromisso, pagamento fornecedor é saída real
   }, auth);
   assert.equal(allocation.status, 201, JSON.stringify(allocation.body));
   const contracts = await post(app, `/api/obras/${work.id}/contratacoes`, {
-    fornecedorNome: 'Fornecedor G10', descricao: 'Serviço G10', valorContratado: '1000.00',
+    fornecedorId: (await post(app, '/api/fornecedores', { nome: 'Fornecedor G10' }, auth)).body.id, descricao: 'Serviço G10', valorContratado: '1000.00',
     dataContratacao: '2026-09-05', vencimento: '2026-10-05',
   }, auth);
   assert.equal(contracts.status, 201, JSON.stringify(contracts.body));

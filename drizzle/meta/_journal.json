@@ -134,6 +134,20 @@
       "when": 1792783684065,
       "tag": "0018_senha_provisoria",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1793657402919,
+      "tag": "0019_fornecedor_telefone",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1795618374946,
+      "tag": "0020_obras_pagamentos_referencias",
+      "breakpoints": true
     }
   ]
 }

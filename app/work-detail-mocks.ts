@@ -31,11 +31,17 @@ export type WorkSupplierPayment = {
   dateIso: string;
   note?: string;
   document?: string;
+  reference?: string;
+  origin?: string;
+  reversed?: boolean;
+  reversalOf?: string;
 };
 
 export type WorkSupplier = {
   id: string;
   databaseId?: string;
+  supplierDatabaseId?: string;
+  supplierLocked?: boolean;
   name: string;
   supplyType: "Serviço" | "Produto" | "Material";
   description: string;
@@ -46,8 +52,12 @@ export type WorkSupplier = {
   dueDateIso: string;
   lastPaymentDateIso?: string;
   notes?: string;
+  documentNumber?: string;
+  documentType?: string;
+  expenseKind?: "despesa" | "tributo";
   documents: string[];
   payments: WorkSupplierPayment[];
+  paymentHistory?: WorkSupplierPayment[];
 };
 
 export type WorkPartner = {
@@ -86,12 +96,12 @@ export type WorkFinancialEntry = {
   id: string;
   databaseId?: string;
   canReverse?: boolean;
-  kind: "Aporte" | "Ajuste";
+  kind: "Aporte" | "Ajuste" | "Pagamento";
   description: string;
   party: string;
   amount: number;
   dateIso: string;
-  status: "Registrado";
+  status: "Registrado" | "Estornado" | "Estorno";
   sourceId?: string;
 };
 

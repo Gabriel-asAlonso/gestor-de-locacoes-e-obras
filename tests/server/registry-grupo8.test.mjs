@@ -14,6 +14,8 @@ const work = (await post(app, '/api/obras', {
   inicioPrevisto: '2026-07-01', terminoPrevisto: '2026-10-01', orcamento: '200000.00',
 }, auth)).body;
 
+for (const nome of ['Elétrica Norte', 'Hidráulica Sul', 'Pintura Leste']) await post(app, '/api/fornecedores', { nome }, auth);
+
 // ——— Equipe (E24/E25) ———
 test('equipe: aloca profissional (201) e exclui custo do envio', async () => {
   const res = await post(app, `/api/obras/${work.id}/equipe`, { profissionalId: prof.id, funcao: 'Encarregado', modalidade: 'horas', quantidade: '160.00', valorUnitario: '35.00' }, auth);
@@ -43,7 +45,7 @@ test('equipe: remoção lógica retira da lista ativa', async () => {
 });
 
 // ——— Fornecedores / contratações (E26, D08) ———
-test('contratação: cria despesa+especialização+fornecedor atomicamente e deriva saldo', async () => {
+test('contratação: vincula fornecedor cadastrado e cria despesa+especialização atomicamente e deriva saldo', async () => {
   const res = await post(app, `/api/obras/${work.id}/contratacoes`, {
     fornecedorNome: 'Elétrica Norte', tipoFornecimento: 'servico', descricao: 'Instalação elétrica', valorContratado: '48000.00',
     dataContratacao: '2026-07-05', vencimento: '2026-08-05',
