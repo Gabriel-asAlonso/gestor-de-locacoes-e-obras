@@ -47,6 +47,7 @@ import {
   WalletCards,
   WifiOff,
   X,
+  MessageCircle,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -97,6 +98,7 @@ import { SessionGate } from "./session-gate";
 import type { SessionInfo } from "./services/api-client";
 import { userAccessService, type ListedUser } from "./services/user-access.service";
 import { reportClientError } from "./services/client-observability";
+import { WhatsAppControlPage } from "./whatsapp-control-page";
 import {
   createEmptyCategorizedDocuments,
   flattenCategorizedDocuments,
@@ -115,7 +117,7 @@ import {
 type Status = "Vencida" | "Em aberto" | "Próxima" | "Parcial" | "Negociada" | "Recebida";
 type ExpenseStatus = "Pendente" | "Pago" | "Vencido";
 type AppModule = "Módulo 1" | "Módulo 2" | "Financeiro";
-type Page = "Visão geral" | "Carteiras" | "Imóveis" | "Unidades" | "Locatários" | "Contratos" | "Cobranças" | "Contas a pagar" | "Fornecedores" | "Fluxo de caixa" | "Rateios" | "Obras" | "Nova obra" | "Detalhe da obra" | "Usuários e permissões" | "Logs e auditoria" | "Migrações" | "Relatórios e exportações";
+type Page = "Visão geral" | "Carteiras" | "Imóveis" | "Unidades" | "Locatários" | "Contratos" | "Cobranças" | "Contas a pagar" | "Fornecedores" | "Fluxo de caixa" | "Rateios" | "Obras" | "Nova obra" | "Detalhe da obra" | "Usuários e permissões" | "Logs e auditoria" | "Migrações" | "Relatórios e exportações" | "Bot WhatsApp";
 const MODULE_LABEL: Record<AppModule, string> = { "Módulo 1": "Locações", "Módulo 2": "Obras", Financeiro: "Financeiro" };
 const PAGE_AREA: Partial<Record<Page, string>> = {
   Carteiras: "Estrutura", Imóveis: "Estrutura", Unidades: "Estrutura", Locatários: "Estrutura",
@@ -124,6 +126,7 @@ const PAGE_AREA: Partial<Record<Page, string>> = {
   "Usuários e permissões": "Administração",
   "Logs e auditoria": "Administração",
   "Migrações": "Administração",
+  "Bot WhatsApp": "Controle",
 };
 const PAGE_VIEW_PERMISSION: Partial<Record<Page, string>> = {
   Carteiras: 'carteiras:ler', Imóveis: 'imoveis:ler', Unidades: 'unidades:ler', Locatários: 'locatarios:ler',
@@ -1161,6 +1164,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
           {page === "Usuários e permissões" && canViewAccessManagement && <AccessManagementPage entries={accessUsers} loading={accessUsersLoading} error={accessUsersError} currentUserId={session.usuario.id} actorRole={session.usuario.perfilCodigo} actorPermissions={session.permissoes} onRetry={() => { void loadAccessUsers(); }} onEntryChanged={(updated) => setAccessUsers(current => current.map(entry => entry.user.id === updated.user.id ? updated : entry))} onEntryAdded={(added) => setAccessUsers(current => [...current, added])} />}
           {page === "Logs e auditoria" && canViewLogs && <LogsPage canViewTechnical={canViewTechnicalLogs} />}
           {page === "Migrações" && canViewMigrations && <MigrationsPage canResolve={canResolveMigrations} />}
+          {page === "Bot WhatsApp" && <WhatsAppControlPage />}
           {page === "Relatórios e exportações" && canViewReports(session.permissoes) && <ReportsPage permissions={session.permissoes} sources={{ contracts: contractRecords, charges: chargeRecords, expenses: expenseRecords, works: workRecordState, workFinances: workFinanceById, properties: propertyRecords, units: unitRecords }} />}
           {activeModule === "Módulo 1" && page === "Visão geral" && <DashboardPage charges={chargeRecords} negotiations={negotiationsByCharge} expenses={expenseRecords} properties={propertyRecords} units={unitRecords} contracts={contractRecords} onNavigate={(next, status) => { changePage(next); if (status) setStatusFilter(status); }} />}
           {activeModule === "Módulo 2" && page === "Visão geral" && <WorksDashboardPage works={workRecordState} costsByWorkId={workCostsById} panel={workPanel} onNewWork={beginNewWork} onOpenWork={openWorkDetail} onNavigate={changePage} />}
@@ -1248,6 +1252,7 @@ function SidebarGlyph({ name }: { name: string }) {
     "Visão geral": LayoutDashboard, "Carteiras": BriefcaseBusiness, "Imóveis": Building2, "Unidades": DoorOpen,
     "Locatários": UsersRound, "Contratos": FileSignature, "Cobranças": BadgeDollarSign, "Contas a pagar": CalendarClock, "Fornecedores": Handshake, "Fluxo de caixa": ArrowRightLeft, "Rateios": HandCoins,
     "Obras": ClipboardList, "Cronograma": CalendarClock, "Equipe": UsersRound, "Usuários e permissões": ShieldCheck, "Logs e auditoria": Bug, "Migrações": ArrowRightLeft, "Relatórios e exportações": ArrowDownToLine,
+    "Bot WhatsApp": MessageCircle, "Controle": SlidersHorizontal,
   };
   const Glyph = glyphs[name] ?? FileSignature;
   return <span className="sidebar-glyph sidebar-glyph-lucide" aria-hidden="true"><Glyph strokeWidth={1.8} /></span>;
@@ -1339,7 +1344,8 @@ function ModuleSwitcher({ module, onChange, canUseModuleOne, canUseModuleTwo, ca
 }
 
 function Sidebar({ session, module, page, attentionCount, pendingUserCount, canViewAdministration, canUseModuleOne, canUseModuleTwo, canUseModuleFinanceiro, canViewPage, onModuleChange, onNavigate, onLogout, open, overlay, onClose, collapsed, onExpand, onToggleCollapsed }: { session: SessionInfo; module: AppModule; page: Page; attentionCount: number; pendingUserCount: number; canViewAdministration: boolean; canUseModuleOne: boolean; canUseModuleTwo: boolean; canUseModuleFinanceiro: boolean; canViewPage: (page: Page, module?: AppModule) => boolean; onModuleChange: (module: AppModule) => void; onNavigate: (page: Page) => void; onLogout: () => void; open: boolean; overlay: boolean; onClose: () => void; collapsed: boolean; onExpand: () => void; onToggleCollapsed: () => void }) {
-  const [openTheme, setOpenTheme] = useState<string | null>(module === "Financeiro" ? "Financeiro" : "Operação");
+  const [openTheme, setOpenTheme] = useState<string | null>(module === "Financeiro" ? "Financeiro" : module === "Módulo 2" ? null : "Operação");
+  const [controlOpen, setControlOpen] = useState(page === "Bot WhatsApp");
   const allGroups: Array<{ name: string; description: string; pages: Array<{ name: Page; count?: number }> }> = [
     { name: "Operação", description: "Acompanhamento diário", pages: [{ name: "Visão geral" }] },
     { name: "Estrutura", description: "Cadastros e patrimônio", pages: [{ name: "Carteiras" }, { name: "Imóveis" }, { name: "Unidades" }, { name: "Locatários" }] },
@@ -1382,6 +1388,13 @@ function Sidebar({ session, module, page, attentionCount, pendingUserCount, canV
             const active = entry.page === page || (entry.page === "Obras" && (page === "Nova obra" || page === "Detalhe da obra"));
             return <button type="button" key={entry.name} className={active ? "active" : ""} disabled={!entry.page} aria-current={active ? "page" : undefined} onClick={() => entry.page && onNavigate(entry.page)}><SidebarGlyph name={entry.name} /><span><strong>{entry.name}</strong><small>{entry.description}</small></span>{!entry.page && <b>Em breve</b>}</button>;
           })}</div>}
+          <section className="theme-group sidebar-control">
+            <button type="button" className={`theme-toggle ${controlOpen ? "open" : ""} ${page === "Bot WhatsApp" ? "has-active-page" : ""}`} onClick={() => { if (compact) onExpand(); setControlOpen(current => !current); }} aria-expanded={controlOpen && !compact} aria-controls="sidebar-control-pages" title={compact ? "Controle" : undefined}>
+              <span className="theme-identity"><SidebarGlyph name="Controle" /><span className="theme-copy"><strong>Controle</strong><small>Automação operacional</small></span></span>
+              <span className="theme-chevron-shell" aria-hidden="true"><span className="theme-chevron" /></span>
+            </button>
+            {controlOpen && !compact && <div className="theme-pages" id="sidebar-control-pages">{item("Bot WhatsApp")}</div>}
+          </section>
           {canViewPage('Relatórios e exportações') && <div className="sidebar-documents"><p className="sidebar-nav-label">Documentos</p>{item('Relatórios e exportações')}</div>}
           {canViewAdministration && <div className="sidebar-administration"><p className="sidebar-nav-label">Administração</p>{canViewPage('Usuários e permissões') && item("Usuários e permissões", pendingUserCount || undefined)}{canViewPage('Logs e auditoria') && item("Logs e auditoria")}{canViewPage('Migrações') && item("Migrações")}</div>}
         </nav>
