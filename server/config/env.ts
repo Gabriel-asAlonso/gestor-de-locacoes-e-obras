@@ -48,6 +48,7 @@ const EnvSchema = z.object({
   OPENAI_API_KEY: z.string().trim().optional().transform((value) => value || undefined),
   OPENAI_MODEL: z.string().trim().min(1).default('gpt-6-luna'),
   OPENAI_FALLBACK_MODEL: z.string().trim().optional().transform((value) => value || undefined),
+  APP_PUBLIC_URL: z.string().trim().default('').refine(value => !value || z.url().safeParse(value).success, 'APP_PUBLIC_URL deve ser uma URL válida.'),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error', 'critical']).default('info'),
 
   // Only enable behind a local reverse proxy (Nginx) that overwrites X-Real-IP.
@@ -55,6 +56,19 @@ const EnvSchema = z.object({
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   BODY_LIMIT_BYTES: z.coerce.number().int().positive().default(12_000_000),
+
+  // Gmail API OAuth credentials are optional until internal daily summaries are enabled.
+  GMAIL_OAUTH_CLIENT_ID: z.string().default(''),
+  GMAIL_OAUTH_CLIENT_SECRET: z.string().default(''),
+  GMAIL_OAUTH_REFRESH_TOKEN: z.string().default(''),
+  GMAIL_SENDER_EMAIL: z.string().default('').refine(value => !value || z.email().safeParse(value).success, 'GMAIL_SENDER_EMAIL deve ser um e-mail válido.'),
+  GMAIL_SENDER_NAME: z.string().trim().min(1).default('JCK/Checky — Resumo financeiro'),
+  EMAIL_DAILY_SUMMARY_USER_ALLOWLIST: z.string().default('').transform(value => [...new Set(value.split(',').map(email => email.trim().toLowerCase()).filter(Boolean))]).pipe(z.array(z.email())),
+}).superRefine((value, ctx) => {
+  const oauthCredentials = [value.GMAIL_OAUTH_CLIENT_ID, value.GMAIL_OAUTH_CLIENT_SECRET, value.GMAIL_OAUTH_REFRESH_TOKEN];
+  if (oauthCredentials.some(Boolean) && (oauthCredentials.some(field => !field) || !value.GMAIL_SENDER_EMAIL)) {
+    ctx.addIssue({ code: 'custom', path: ['GMAIL_OAUTH_CLIENT_ID'], message: 'Configure juntos o client ID, client secret, refresh token e e-mail remetente do Gmail.' });
+  }
 });
 
 export type AppConfig = Readonly<

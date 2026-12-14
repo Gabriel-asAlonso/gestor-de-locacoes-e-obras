@@ -59,6 +59,8 @@ export const PERMISSIONS = {
   OBRAS_EDITAR: 'obras:editar',
   SOCIOS_LER: 'socios:ler',
   SOCIOS_GERIR: 'socios:gerir',
+  RATEIOS_LER: 'rateios:ler',
+  RATEIOS_GERIR: 'rateios:gerir',
   APORTES_LER: 'aportes:ler',
   APORTES_REGISTRAR: 'aportes:registrar',
   APORTES_PAGAR: 'aportes:pagar',

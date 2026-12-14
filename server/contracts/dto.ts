@@ -7,6 +7,8 @@ const optionalDate = z.string().trim().nullish().transform((value) => value?.tri
   .refine((value) => value === null || /^\d{4}-\d{2}-\d{2}$/.test(value), { message: 'Data inválida (use AAAA-MM-DD).' });
 const optionalDecimal = z.string().trim().nullish().transform((value) => value?.trim() || null)
   .refine((value) => value === null || /^\d+(\.\d{1,2})?$/.test(value), { message: 'Valor decimal inválido (use até duas casas).' });
+const unitRentSchema = z.array(z.object({ unidadeId: z.string().uuid(), aluguelMensal: z.string().trim().regex(/^\d+(\.\d{1,2})?$/, 'Informe o aluguel da unidade.') }).strict()).min(1).max(200);
+const cents = (value: string) => Math.round(Number(value) * 100);
 
 export const contractListQuerySchema = z.object({
   search: z.string().trim().max(200).optional(),
@@ -45,7 +47,7 @@ const contractTermsSchema = z.object({
   nomeDocumento: optionalText(255),
 });
 
-export const contractCreateSchema = contractTermsSchema.extend({
+export const contractCreateBaseSchema = contractTermsSchema.extend({
   imovelId: z.string().uuid(),
   locatarioId: z.string().uuid(),
   unidadeIds: z.array(z.string().uuid()).min(1, 'Selecione ao menos uma unidade.'),
@@ -54,11 +56,26 @@ export const contractCreateSchema = contractTermsSchema.extend({
     natureza: z.enum(domains.natureza),
     valorBase: optionalDecimal,
   })).min(1, 'Informe ao menos um item de composição.'),
-}).strict().refine((value) => value.terminoPrevisto >= value.inicio, { message: 'O término deve ser posterior ao início.', path: ['terminoPrevisto'] })
-  .refine((value) => value.encargos.filter((item) => item.natureza === 'aluguel').length <= 1, { message: 'Apenas um item de aluguel é permitido.', path: ['encargos'] });
+}).strict();
+
+export const contractCreateSchema = contractCreateBaseSchema.extend({ alugueisPorUnidade: unitRentSchema }).strict()
+  .refine((value) => value.terminoPrevisto >= value.inicio, { message: 'O término deve ser posterior ao início.', path: ['terminoPrevisto'] })
+  .refine((value) => value.encargos.filter((item) => item.natureza === 'aluguel').length <= 1, { message: 'Apenas um item de aluguel é permitido.', path: ['encargos'] })
+  .superRefine((value, context) => {
+    const unitIds = value.alugueisPorUnidade.map((item) => item.unidadeId);
+    if (new Set(unitIds).size !== unitIds.length || unitIds.length !== value.unidadeIds.length || unitIds.some((id) => !value.unidadeIds.includes(id))) {
+      context.addIssue({ code: 'custom', message: 'Informe o aluguel de cada unidade vinculada, sem duplicar unidades.', path: ['alugueisPorUnidade'] });
+    }
+    if (value.alugueisPorUnidade.some((item) => cents(item.aluguelMensal) <= 0)) {
+      context.addIssue({ code: 'custom', message: 'O aluguel de cada unidade deve ser maior que zero.', path: ['alugueisPorUnidade'] });
+    }
+    if (value.alugueisPorUnidade.reduce((sum, item) => sum + cents(item.aluguelMensal), 0) !== cents(value.aluguelMensal)) {
+      context.addIssue({ code: 'custom', message: 'A soma dos aluguéis por unidade deve ser igual ao aluguel total do contrato.', path: ['alugueisPorUnidade'] });
+    }
+  });
 
 // Parties, units and composition are immutable once issued (an amendment is a future feature), so they are not accepted here.
-export const contractPatchSchema = contractTermsSchema.partial().strict().refine((value) => Object.keys(value).length > 0, { message: 'Informe ao menos um campo.' })
+export const contractPatchSchema = contractTermsSchema.partial().extend({ alugueisPorUnidade: unitRentSchema.optional() }).strict().refine((value) => Object.keys(value).length > 0, { message: 'Informe ao menos um campo.' })
   .refine((value) => value.aluguelMensal === undefined || Number(value.aluguelMensal) > 0, { message: 'Informe um aluguel maior que zero.', path: ['aluguelMensal'] });
 
 export const contractIdSchema = z.object({ id: z.string().uuid() }).strict();

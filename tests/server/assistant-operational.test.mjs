@@ -21,7 +21,7 @@ const unit = (await post(app, '/api/unidades', { imovelId: property.id, nome: 'S
 const tenant = (await post(app, '/api/locatarios', { tipoPessoa: 'PJ', nome: 'Locatário Assistente QA Ltda', documento: '22.222.222/0001-22' }, auth)).body;
 const contract = (await post(app, '/api/contratos', {
   imovelId: property.id, locatarioId: tenant.id, unidadeIds: [unit.id], inicio: '2026-01-01', terminoPrevisto: '2026-12-31',
-  aluguelMensal: '1000.00', diaVencimento: 10,
+  aluguelMensal: '1000.00', alugueisPorUnidade: [{ unidadeId: unit.id, aluguelMensal: '1000.00' }], diaVencimento: 10,
   encargos: [{ nome: 'Aluguel', natureza: 'aluguel', valorBase: null }, { nome: 'Condomínio', natureza: 'encargo', valorBase: '200.00' }],
 }, auth)).body;
 

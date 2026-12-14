@@ -1,14 +1,16 @@
 # Implementação do banco de dados — Locações e Obras
 
-Data: 14/09/2026. Referência: `MODELAGEM-BANCO-DE-DADOS-PARA-VALIDACAO.md`.
+Data da implementação-base: 14/09/2026. Atualização: 30/11/2026. Referência: `MODELAGEM-BANCO-DE-DADOS-PARA-VALIDACAO.md`.
+
+**Atualização Fase 4:** o schema atual contém 48 tabelas. Além das entidades E43–E46 da Fase 3, a migration `0024_rateio_monthly_closures.sql` adiciona o aluguel por unidade ao contrato, a composição histórica dos itens de cobrança por unidade (E47) e as versões imutáveis de fechamentos mensais (E48). A tela Rateios calcula recebimentos e pagamentos realizados, distribui o resultado por imóvel/unidade e sócio e mantém histórico de correções. A migration foi aplicada no banco local com `npm run db:migrate`; `npm run db:check` reportou `integrity=ok`, 48 tabelas, nenhuma FK inválida e nenhuma violação de integridade.
 
 ## Resultado
 
-Banco local criado em `.data/locacoes.sqlite`, com **37 entidades de domínio, 398 colunas, 111 foreign keys e 3 migrations aplicadas**. O arquivo SQLite não é versionado. Foram inseridas somente sete categorias estruturais de despesas; nenhum usuário, imóvel, fornecedor, contrato ou movimento fictício foi carregado.
+Na implementação-base, o banco local `.data/locacoes.sqlite` tinha **37 entidades de domínio, 398 colunas, 111 foreign keys e 3 migrations aplicadas**. O arquivo SQLite não é versionado. Foram inseridas somente sete categorias estruturais de despesas; nenhum usuário, imóvel, fornecedor, contrato ou movimento fictício foi carregado.
 
-A entidade E35, `obra_compromissos`, continua **não implementada**, porque o próprio modelo condiciona sua existência à decisão D15: agenda independente ou consulta sobre cronograma/pagamentos. As outras 37 entidades do catálogo estão implementadas. As sugestões estruturais do modelo foram adotadas como base desta etapa, conforme a autorização de implementação; funcionalidades adicionais ainda pendentes não foram presumidas.
+A entidade E35, `obra_compromissos`, continua **não implementada**, porque o próprio modelo condiciona sua existência à decisão D15: agenda independente ou consulta sobre cronograma/pagamentos. Na implementação-base, as outras 37 entidades então previstas estavam implementadas. A modelagem atual registra as fases adicionadas desde então.
 
-O front-end permanece com mocks. Não foram criados controllers, endpoints, autenticação, repositories de negócio ou serviços de geração de cobranças/acordos. O módulo `db/` é infraestrutura de persistência, pronto para ser usado pela futura API local Node.
+Na implementação-base, o front-end permanecia com mocks e ainda não havia controllers, endpoints ou autenticação de negócio. Esse limite mudou com as fases posteriores de API; consulte `CONTRATO-DA-API-PARA-VALIDACAO.md` para o escopo vigente.
 
 ## 1. Arquitetura encontrada e decisão técnica
 

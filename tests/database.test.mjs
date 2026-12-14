@@ -188,6 +188,9 @@ test('all modeled tables, columns, PKs, FKs, nullability, checks and indexes mat
       // 0020 is already applied and its two column CHECKs are unnamed. Validate
       // their equivalent SQL without changing the published migration checksum.
       const unnamedChecks={
+        contrato_unidades_aluguel_mensal_integer:["typeof(NEW.aluguel_mensal)!='integer'"],
+        contrato_unidades_aluguel_mensal_range:['NEW.aluguel_mensal>999999999999999'],
+        contrato_unidades_aluguel:['NEW.aluguel_mensal<=0'],
         pagamentos_despesa_referencia_cliente_text:["CHECK (referencia_cliente IS NULL OR","typeof(referencia_cliente) = 'text'","length(trim(referencia_cliente)) > 0"],
         pagamentos_despesa_referencia_cliente_length:["CHECK (referencia_cliente IS NULL OR","length(referencia_cliente) <= 100"],
         pagamentos_despesa_origem_descricao_text:["CHECK (origem_descricao IS NULL OR","typeof(origem_descricao) = 'text'","length(trim(origem_descricao)) > 0"],
@@ -331,6 +334,16 @@ test('audit is append-only, excludes credentials, rolls back with the original w
   await fail(()=>database.transaction(system,async db=>{await db.insert(s.fornecedores).values({nome:'Será revertido'});throw new Error('reverter');}),/reverter/);
   assert.equal((await database.read.select().from(s.auditoria_eventos)).length,1);
   await fail(()=>database.transaction({actorId:user.id},db=>db.insert(s.fornecedores).values({nome:'Inválido'})),/Ator inativo/);
+});
+test('allowed physical delete preserves the removed record in the audit trail',async t=>{
+  const {database}=await fixture(t);
+  const professional=await database.transaction(system,db=>add(db,s.profissionais,{nome:'Profissional removível'}));
+  await database.transaction(system,db=>db.delete(s.profissionais).where(eq(s.profissionais.id,professional.id)));
+  assert.equal((await database.read.select().from(s.profissionais).where(eq(s.profissionais.id,professional.id))).length,0);
+  const event=(await database.read.select().from(s.auditoria_eventos).where(eq(s.auditoria_eventos.registro_id,professional.id))).find(row=>row.entidade==='profissionais'&&row.operacao==='delete');
+  assert.ok(event);
+  assert.equal(event.antes.nome,'Profissional removível');
+  assert.equal(event.depois,null);
 });
 test('rollback refuses seeded or populated database',async t=>{
   const {path}=await fixture(t);await seed(path);

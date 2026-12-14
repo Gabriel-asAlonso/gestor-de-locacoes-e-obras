@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e8b26447-58f0-4411-b8aa-8431786e25b1",
+  "id": "b4e3d7b4-53a4-4488-bfea-ce027636eee4",
   "prevId": "21ba8700-0466-4d00-a47e-8022b0ebab05",
   "tables": {
     "aporte_cotas": {
@@ -4711,6 +4711,246 @@
         "documentos_versao_propria": {
           "name": "documentos_versao_propria",
           "value": "\"documentos\".\"versao_anterior_id\" IS NULL OR \"documentos\".\"versao_anterior_id\" != \"documentos\".\"id\""
+        }
+      }
+    },
+    "email_resumos_diarios": {
+      "name": "email_resumos_diarios",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text(36)",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random() % 4)+1,1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))))"
+        },
+        "data_resumo": {
+          "name": "data_resumo",
+          "type": "text(10)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "usuario_id": {
+          "name": "usuario_id",
+          "type": "text(36)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "email_destino": {
+          "name": "email_destino",
+          "type": "text(254)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "estado": {
+          "name": "estado",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'pendente'"
+        },
+        "tentativas": {
+          "name": "tentativas",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "id_mensagem_google": {
+          "name": "id_mensagem_google",
+          "type": "text(255)",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "erro_resumido": {
+          "name": "erro_resumido",
+          "type": "text(500)",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "criado_em": {
+          "name": "criado_em",
+          "type": "text(24)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+        },
+        "atualizado_em": {
+          "name": "atualizado_em",
+          "type": "text(24)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
+        },
+        "enviado_em": {
+          "name": "enviado_em",
+          "type": "text(24)",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "email_resumos_diarios_destinatario_uq": {
+          "name": "email_resumos_diarios_destinatario_uq",
+          "columns": [
+            "data_resumo",
+            "usuario_id"
+          ],
+          "isUnique": true
+        },
+        "email_resumos_diarios_estado_idx": {
+          "name": "email_resumos_diarios_estado_idx",
+          "columns": [
+            "estado",
+            "data_resumo"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "email_resumos_diarios_usuario_id_usuarios_id_fk": {
+          "name": "email_resumos_diarios_usuario_id_usuarios_id_fk",
+          "tableFrom": "email_resumos_diarios",
+          "tableTo": "usuarios",
+          "columnsFrom": [
+            "usuario_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "restrict"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "email_resumos_diarios_id_text": {
+          "name": "email_resumos_diarios_id_text",
+          "value": "\"email_resumos_diarios\".\"id\" IS NULL OR (typeof(\"email_resumos_diarios\".\"id\") = 'text' AND length(trim(\"email_resumos_diarios\".\"id\")) > 0)"
+        },
+        "email_resumos_diarios_id_length": {
+          "name": "email_resumos_diarios_id_length",
+          "value": "\"email_resumos_diarios\".\"id\" IS NULL OR length(\"email_resumos_diarios\".\"id\") <= 36"
+        },
+        "email_resumos_diarios_id_uuid": {
+          "name": "email_resumos_diarios_id_uuid",
+          "value": "\"email_resumos_diarios\".\"id\" IS NULL OR (length(\"email_resumos_diarios\".\"id\") = 36 AND substr(\"email_resumos_diarios\".\"id\",9,1) = '-' AND substr(\"email_resumos_diarios\".\"id\",14,1) = '-' AND substr(\"email_resumos_diarios\".\"id\",19,1) = '-' AND substr(\"email_resumos_diarios\".\"id\",24,1) = '-' AND length(replace(\"email_resumos_diarios\".\"id\",'-','')) = 32 AND replace(\"email_resumos_diarios\".\"id\",'-','') NOT GLOB '*[^0-9a-f]*')"
+        },
+        "email_resumos_diarios_data_resumo_text": {
+          "name": "email_resumos_diarios_data_resumo_text",
+          "value": "\"email_resumos_diarios\".\"data_resumo\" IS NULL OR (typeof(\"email_resumos_diarios\".\"data_resumo\") = 'text' AND length(trim(\"email_resumos_diarios\".\"data_resumo\")) > 0)"
+        },
+        "email_resumos_diarios_data_resumo_length": {
+          "name": "email_resumos_diarios_data_resumo_length",
+          "value": "\"email_resumos_diarios\".\"data_resumo\" IS NULL OR length(\"email_resumos_diarios\".\"data_resumo\") <= 10"
+        },
+        "email_resumos_diarios_data_resumo_date": {
+          "name": "email_resumos_diarios_data_resumo_date",
+          "value": "\"email_resumos_diarios\".\"data_resumo\" IS NULL OR (length(\"email_resumos_diarios\".\"data_resumo\")=10 AND \"email_resumos_diarios\".\"data_resumo\" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date(\"email_resumos_diarios\".\"data_resumo\", '+0 days') IS NOT NULL AND date(\"email_resumos_diarios\".\"data_resumo\", '+0 days') = \"email_resumos_diarios\".\"data_resumo\")"
+        },
+        "email_resumos_diarios_usuario_id_text": {
+          "name": "email_resumos_diarios_usuario_id_text",
+          "value": "\"email_resumos_diarios\".\"usuario_id\" IS NULL OR (typeof(\"email_resumos_diarios\".\"usuario_id\") = 'text' AND length(trim(\"email_resumos_diarios\".\"usuario_id\")) > 0)"
+        },
+        "email_resumos_diarios_usuario_id_length": {
+          "name": "email_resumos_diarios_usuario_id_length",
+          "value": "\"email_resumos_diarios\".\"usuario_id\" IS NULL OR length(\"email_resumos_diarios\".\"usuario_id\") <= 36"
+        },
+        "email_resumos_diarios_usuario_id_uuid": {
+          "name": "email_resumos_diarios_usuario_id_uuid",
+          "value": "\"email_resumos_diarios\".\"usuario_id\" IS NULL OR (length(\"email_resumos_diarios\".\"usuario_id\") = 36 AND substr(\"email_resumos_diarios\".\"usuario_id\",9,1) = '-' AND substr(\"email_resumos_diarios\".\"usuario_id\",14,1) = '-' AND substr(\"email_resumos_diarios\".\"usuario_id\",19,1) = '-' AND substr(\"email_resumos_diarios\".\"usuario_id\",24,1) = '-' AND length(replace(\"email_resumos_diarios\".\"usuario_id\",'-','')) = 32 AND replace(\"email_resumos_diarios\".\"usuario_id\",'-','') NOT GLOB '*[^0-9a-f]*')"
+        },
+        "email_resumos_diarios_email_destino_text": {
+          "name": "email_resumos_diarios_email_destino_text",
+          "value": "\"email_resumos_diarios\".\"email_destino\" IS NULL OR (typeof(\"email_resumos_diarios\".\"email_destino\") = 'text' AND length(trim(\"email_resumos_diarios\".\"email_destino\")) > 0)"
+        },
+        "email_resumos_diarios_email_destino_length": {
+          "name": "email_resumos_diarios_email_destino_length",
+          "value": "\"email_resumos_diarios\".\"email_destino\" IS NULL OR length(\"email_resumos_diarios\".\"email_destino\") <= 254"
+        },
+        "email_resumos_diarios_estado_text": {
+          "name": "email_resumos_diarios_estado_text",
+          "value": "\"email_resumos_diarios\".\"estado\" IS NULL OR (typeof(\"email_resumos_diarios\".\"estado\") = 'text' AND length(trim(\"email_resumos_diarios\".\"estado\")) > 0)"
+        },
+        "email_resumos_diarios_estado_domain": {
+          "name": "email_resumos_diarios_estado_domain",
+          "value": "\"email_resumos_diarios\".\"estado\" IS NULL OR \"email_resumos_diarios\".\"estado\" IN ('pendente', 'enviando', 'enviado', 'falhou')"
+        },
+        "email_resumos_diarios_tentativas_integer": {
+          "name": "email_resumos_diarios_tentativas_integer",
+          "value": "\"email_resumos_diarios\".\"tentativas\" IS NULL OR typeof(\"email_resumos_diarios\".\"tentativas\") = 'integer'"
+        },
+        "email_resumos_diarios_id_mensagem_google_text": {
+          "name": "email_resumos_diarios_id_mensagem_google_text",
+          "value": "\"email_resumos_diarios\".\"id_mensagem_google\" IS NULL OR (typeof(\"email_resumos_diarios\".\"id_mensagem_google\") = 'text' AND length(trim(\"email_resumos_diarios\".\"id_mensagem_google\")) > 0)"
+        },
+        "email_resumos_diarios_id_mensagem_google_length": {
+          "name": "email_resumos_diarios_id_mensagem_google_length",
+          "value": "\"email_resumos_diarios\".\"id_mensagem_google\" IS NULL OR length(\"email_resumos_diarios\".\"id_mensagem_google\") <= 255"
+        },
+        "email_resumos_diarios_erro_resumido_text": {
+          "name": "email_resumos_diarios_erro_resumido_text",
+          "value": "\"email_resumos_diarios\".\"erro_resumido\" IS NULL OR (typeof(\"email_resumos_diarios\".\"erro_resumido\") = 'text' AND length(trim(\"email_resumos_diarios\".\"erro_resumido\")) > 0)"
+        },
+        "email_resumos_diarios_erro_resumido_length": {
+          "name": "email_resumos_diarios_erro_resumido_length",
+          "value": "\"email_resumos_diarios\".\"erro_resumido\" IS NULL OR length(\"email_resumos_diarios\".\"erro_resumido\") <= 500"
+        },
+        "email_resumos_diarios_criado_em_text": {
+          "name": "email_resumos_diarios_criado_em_text",
+          "value": "\"email_resumos_diarios\".\"criado_em\" IS NULL OR (typeof(\"email_resumos_diarios\".\"criado_em\") = 'text' AND length(trim(\"email_resumos_diarios\".\"criado_em\")) > 0)"
+        },
+        "email_resumos_diarios_criado_em_length": {
+          "name": "email_resumos_diarios_criado_em_length",
+          "value": "\"email_resumos_diarios\".\"criado_em\" IS NULL OR length(\"email_resumos_diarios\".\"criado_em\") <= 24"
+        },
+        "email_resumos_diarios_criado_em_utc": {
+          "name": "email_resumos_diarios_criado_em_utc",
+          "value": "\"email_resumos_diarios\".\"criado_em\" IS NULL OR (length(\"email_resumos_diarios\".\"criado_em\")=24 AND strftime('%Y-%m-%dT%H:%M:%fZ', \"email_resumos_diarios\".\"criado_em\", '+0 days') IS NOT NULL AND strftime('%Y-%m-%dT%H:%M:%fZ', \"email_resumos_diarios\".\"criado_em\", '+0 days') = \"email_resumos_diarios\".\"criado_em\")"
+        },
+        "email_resumos_diarios_atualizado_em_text": {
+          "name": "email_resumos_diarios_atualizado_em_text",
+          "value": "\"email_resumos_diarios\".\"atualizado_em\" IS NULL OR (typeof(\"email_resumos_diarios\".\"atualizado_em\") = 'text' AND length(trim(\"email_resumos_diarios\".\"atualizado_em\")) > 0)"
+        },
+        "email_resumos_diarios_atualizado_em_length": {
+          "name": "email_resumos_diarios_atualizado_em_length",
+          "value": "\"email_resumos_diarios\".\"atualizado_em\" IS NULL OR length(\"email_resumos_diarios\".\"atualizado_em\") <= 24"
+        },
+        "email_resumos_diarios_atualizado_em_utc": {
+          "name": "email_resumos_diarios_atualizado_em_utc",
+          "value": "\"email_resumos_diarios\".\"atualizado_em\" IS NULL OR (length(\"email_resumos_diarios\".\"atualizado_em\")=24 AND strftime('%Y-%m-%dT%H:%M:%fZ', \"email_resumos_diarios\".\"atualizado_em\", '+0 days') IS NOT NULL AND strftime('%Y-%m-%dT%H:%M:%fZ', \"email_resumos_diarios\".\"atualizado_em\", '+0 days') = \"email_resumos_diarios\".\"atualizado_em\")"
+        },
+        "email_resumos_diarios_enviado_em_text": {
+          "name": "email_resumos_diarios_enviado_em_text",
+          "value": "\"email_resumos_diarios\".\"enviado_em\" IS NULL OR (typeof(\"email_resumos_diarios\".\"enviado_em\") = 'text' AND length(trim(\"email_resumos_diarios\".\"enviado_em\")) > 0)"
+        },
+        "email_resumos_diarios_enviado_em_length": {
+          "name": "email_resumos_diarios_enviado_em_length",
+          "value": "\"email_resumos_diarios\".\"enviado_em\" IS NULL OR length(\"email_resumos_diarios\".\"enviado_em\") <= 24"
+        },
+        "email_resumos_diarios_enviado_em_utc": {
+          "name": "email_resumos_diarios_enviado_em_utc",
+          "value": "\"email_resumos_diarios\".\"enviado_em\" IS NULL OR (length(\"email_resumos_diarios\".\"enviado_em\")=24 AND strftime('%Y-%m-%dT%H:%M:%fZ', \"email_resumos_diarios\".\"enviado_em\", '+0 days') IS NOT NULL AND strftime('%Y-%m-%dT%H:%M:%fZ', \"email_resumos_diarios\".\"enviado_em\", '+0 days') = \"email_resumos_diarios\".\"enviado_em\")"
+        },
+        "email_resumos_diarios_tentativas": {
+          "name": "email_resumos_diarios_tentativas",
+          "value": "\"email_resumos_diarios\".\"tentativas\">=0"
+        },
+        "email_resumos_diarios_envio": {
+          "name": "email_resumos_diarios_envio",
+          "value": "(\"email_resumos_diarios\".\"estado\"='enviado' AND \"email_resumos_diarios\".\"enviado_em\" IS NOT NULL) OR (\"email_resumos_diarios\".\"estado\"!='enviado' AND \"email_resumos_diarios\".\"enviado_em\" IS NULL)"
         }
       }
     },
@@ -11830,331 +12070,6 @@
         "usuarios_autorizacao_versao": {
           "name": "usuarios_autorizacao_versao",
           "value": "\"usuarios\".\"autorizacao_versao\" >= 1"
-        }
-      }
-    },
-    "assistente_solicitacoes": {
-      "name": "assistente_solicitacoes",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text(36)",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random() % 4)+1,1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))))"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "text(24)",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "text(36)",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "text(24)",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))"
-        },
-        "updated_by": {
-          "name": "updated_by",
-          "type": "text(36)",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "tela": {
-          "name": "tela",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "pergunta": {
-          "name": "pergunta",
-          "type": "text(1200)",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "resumo": {
-          "name": "resumo",
-          "type": "text(1200)",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "situacao": {
-          "name": "situacao",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'nova'"
-        },
-        "lida_em": {
-          "name": "lida_em",
-          "type": "text(24)",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "lida_por": {
-          "name": "lida_por",
-          "type": "text(36)",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "resolvida_em": {
-          "name": "resolvida_em",
-          "type": "text(24)",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "resolvida_por": {
-          "name": "resolvida_por",
-          "type": "text(36)",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "assistente_solicitacoes_status_idx": {
-          "name": "assistente_solicitacoes_status_idx",
-          "columns": [
-            "situacao",
-            "lida_em",
-            "created_at"
-          ],
-          "isUnique": false
-        },
-        "assistente_solicitacoes_criador_idx": {
-          "name": "assistente_solicitacoes_criador_idx",
-          "columns": [
-            "created_by",
-            "created_at"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "assistente_solicitacoes_created_by_usuarios_id_fk": {
-          "name": "assistente_solicitacoes_created_by_usuarios_id_fk",
-          "tableFrom": "assistente_solicitacoes",
-          "tableTo": "usuarios",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "restrict"
-        },
-        "assistente_solicitacoes_updated_by_usuarios_id_fk": {
-          "name": "assistente_solicitacoes_updated_by_usuarios_id_fk",
-          "tableFrom": "assistente_solicitacoes",
-          "tableTo": "usuarios",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "restrict"
-        },
-        "assistente_solicitacoes_lida_por_usuarios_id_fk": {
-          "name": "assistente_solicitacoes_lida_por_usuarios_id_fk",
-          "tableFrom": "assistente_solicitacoes",
-          "tableTo": "usuarios",
-          "columnsFrom": [
-            "lida_por"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "restrict"
-        },
-        "assistente_solicitacoes_resolvida_por_usuarios_id_fk": {
-          "name": "assistente_solicitacoes_resolvida_por_usuarios_id_fk",
-          "tableFrom": "assistente_solicitacoes",
-          "tableTo": "usuarios",
-          "columnsFrom": [
-            "resolvida_por"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "restrict"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "assistente_solicitacoes_id_text": {
-          "name": "assistente_solicitacoes_id_text",
-          "value": "\"assistente_solicitacoes\".\"id\" IS NULL OR (typeof(\"assistente_solicitacoes\".\"id\") = 'text' AND length(trim(\"assistente_solicitacoes\".\"id\")) > 0)"
-        },
-        "assistente_solicitacoes_id_length": {
-          "name": "assistente_solicitacoes_id_length",
-          "value": "\"assistente_solicitacoes\".\"id\" IS NULL OR length(\"assistente_solicitacoes\".\"id\") <= 36"
-        },
-        "assistente_solicitacoes_id_uuid": {
-          "name": "assistente_solicitacoes_id_uuid",
-          "value": "\"assistente_solicitacoes\".\"id\" IS NULL OR (length(\"assistente_solicitacoes\".\"id\") = 36 AND substr(\"assistente_solicitacoes\".\"id\",9,1) = '-' AND substr(\"assistente_solicitacoes\".\"id\",14,1) = '-' AND substr(\"assistente_solicitacoes\".\"id\",19,1) = '-' AND substr(\"assistente_solicitacoes\".\"id\",24,1) = '-' AND length(replace(\"assistente_solicitacoes\".\"id\",'-','')) = 32 AND replace(\"assistente_solicitacoes\".\"id\",'-','') NOT GLOB '*[^0-9a-f]*')"
-        },
-        "assistente_solicitacoes_created_at_text": {
-          "name": "assistente_solicitacoes_created_at_text",
-          "value": "\"assistente_solicitacoes\".\"created_at\" IS NULL OR (typeof(\"assistente_solicitacoes\".\"created_at\") = 'text' AND length(trim(\"assistente_solicitacoes\".\"created_at\")) > 0)"
-        },
-        "assistente_solicitacoes_created_at_length": {
-          "name": "assistente_solicitacoes_created_at_length",
-          "value": "\"assistente_solicitacoes\".\"created_at\" IS NULL OR length(\"assistente_solicitacoes\".\"created_at\") <= 24"
-        },
-        "assistente_solicitacoes_created_at_utc": {
-          "name": "assistente_solicitacoes_created_at_utc",
-          "value": "\"assistente_solicitacoes\".\"created_at\" IS NULL OR (length(\"assistente_solicitacoes\".\"created_at\")=24 AND strftime('%Y-%m-%dT%H:%M:%fZ', \"assistente_solicitacoes\".\"created_at\", '+0 days') IS NOT NULL AND strftime('%Y-%m-%dT%H:%M:%fZ', \"assistente_solicitacoes\".\"created_at\", '+0 days') = \"assistente_solicitacoes\".\"created_at\")"
-        },
-        "assistente_solicitacoes_created_by_text": {
-          "name": "assistente_solicitacoes_created_by_text",
-          "value": "\"assistente_solicitacoes\".\"created_by\" IS NULL OR (typeof(\"assistente_solicitacoes\".\"created_by\") = 'text' AND length(trim(\"assistente_solicitacoes\".\"created_by\")) > 0)"
-        },
-        "assistente_solicitacoes_created_by_length": {
-          "name": "assistente_solicitacoes_created_by_length",
-          "value": "\"assistente_solicitacoes\".\"created_by\" IS NULL OR length(\"assistente_solicitacoes\".\"created_by\") <= 36"
-        },
-        "assistente_solicitacoes_created_by_uuid": {
-          "name": "assistente_solicitacoes_created_by_uuid",
-          "value": "\"assistente_solicitacoes\".\"created_by\" IS NULL OR (length(\"assistente_solicitacoes\".\"created_by\") = 36 AND substr(\"assistente_solicitacoes\".\"created_by\",9,1) = '-' AND substr(\"assistente_solicitacoes\".\"created_by\",14,1) = '-' AND substr(\"assistente_solicitacoes\".\"created_by\",19,1) = '-' AND substr(\"assistente_solicitacoes\".\"created_by\",24,1) = '-' AND length(replace(\"assistente_solicitacoes\".\"created_by\",'-','')) = 32 AND replace(\"assistente_solicitacoes\".\"created_by\",'-','') NOT GLOB '*[^0-9a-f]*')"
-        },
-        "assistente_solicitacoes_updated_at_text": {
-          "name": "assistente_solicitacoes_updated_at_text",
-          "value": "\"assistente_solicitacoes\".\"updated_at\" IS NULL OR (typeof(\"assistente_solicitacoes\".\"updated_at\") = 'text' AND length(trim(\"assistente_solicitacoes\".\"updated_at\")) > 0)"
-        },
-        "assistente_solicitacoes_updated_at_length": {
-          "name": "assistente_solicitacoes_updated_at_length",
-          "value": "\"assistente_solicitacoes\".\"updated_at\" IS NULL OR length(\"assistente_solicitacoes\".\"updated_at\") <= 24"
-        },
-        "assistente_solicitacoes_updated_at_utc": {
-          "name": "assistente_solicitacoes_updated_at_utc",
-          "value": "\"assistente_solicitacoes\".\"updated_at\" IS NULL OR (length(\"assistente_solicitacoes\".\"updated_at\")=24 AND strftime('%Y-%m-%dT%H:%M:%fZ', \"assistente_solicitacoes\".\"updated_at\", '+0 days') IS NOT NULL AND strftime('%Y-%m-%dT%H:%M:%fZ', \"assistente_solicitacoes\".\"updated_at\", '+0 days') = \"assistente_solicitacoes\".\"updated_at\")"
-        },
-        "assistente_solicitacoes_updated_by_text": {
-          "name": "assistente_solicitacoes_updated_by_text",
-          "value": "\"assistente_solicitacoes\".\"updated_by\" IS NULL OR (typeof(\"assistente_solicitacoes\".\"updated_by\") = 'text' AND length(trim(\"assistente_solicitacoes\".\"updated_by\")) > 0)"
-        },
-        "assistente_solicitacoes_updated_by_length": {
-          "name": "assistente_solicitacoes_updated_by_length",
-          "value": "\"assistente_solicitacoes\".\"updated_by\" IS NULL OR length(\"assistente_solicitacoes\".\"updated_by\") <= 36"
-        },
-        "assistente_solicitacoes_updated_by_uuid": {
-          "name": "assistente_solicitacoes_updated_by_uuid",
-          "value": "\"assistente_solicitacoes\".\"updated_by\" IS NULL OR (length(\"assistente_solicitacoes\".\"updated_by\") = 36 AND substr(\"assistente_solicitacoes\".\"updated_by\",9,1) = '-' AND substr(\"assistente_solicitacoes\".\"updated_by\",14,1) = '-' AND substr(\"assistente_solicitacoes\".\"updated_by\",19,1) = '-' AND substr(\"assistente_solicitacoes\".\"updated_by\",24,1) = '-' AND length(replace(\"assistente_solicitacoes\".\"updated_by\",'-','')) = 32 AND replace(\"assistente_solicitacoes\".\"updated_by\",'-','') NOT GLOB '*[^0-9a-f]*')"
-        },
-        "assistente_solicitacoes_tela_text": {
-          "name": "assistente_solicitacoes_tela_text",
-          "value": "\"assistente_solicitacoes\".\"tela\" IS NULL OR (typeof(\"assistente_solicitacoes\".\"tela\") = 'text' AND length(trim(\"assistente_solicitacoes\".\"tela\")) > 0)"
-        },
-        "assistente_solicitacoes_tela_domain": {
-          "name": "assistente_solicitacoes_tela_domain",
-          "value": "\"assistente_solicitacoes\".\"tela\" IS NULL OR \"assistente_solicitacoes\".\"tela\" IN ('Visão geral', 'Carteiras', 'Imóveis', 'Unidades', 'Locatários', 'Contratos', 'Cobranças', 'Contas a pagar', 'Fornecedores', 'Fluxo de caixa', 'Rateios', 'Obras', 'Nova obra', 'Detalhe da obra', 'Usuários e permissões', 'Logs e auditoria', 'Migrações', 'Relatórios e exportações')"
-        },
-        "assistente_solicitacoes_pergunta_text": {
-          "name": "assistente_solicitacoes_pergunta_text",
-          "value": "\"assistente_solicitacoes\".\"pergunta\" IS NULL OR (typeof(\"assistente_solicitacoes\".\"pergunta\") = 'text' AND length(trim(\"assistente_solicitacoes\".\"pergunta\")) > 0)"
-        },
-        "assistente_solicitacoes_pergunta_length": {
-          "name": "assistente_solicitacoes_pergunta_length",
-          "value": "\"assistente_solicitacoes\".\"pergunta\" IS NULL OR length(\"assistente_solicitacoes\".\"pergunta\") <= 1200"
-        },
-        "assistente_solicitacoes_resumo_text": {
-          "name": "assistente_solicitacoes_resumo_text",
-          "value": "\"assistente_solicitacoes\".\"resumo\" IS NULL OR (typeof(\"assistente_solicitacoes\".\"resumo\") = 'text' AND length(trim(\"assistente_solicitacoes\".\"resumo\")) > 0)"
-        },
-        "assistente_solicitacoes_resumo_length": {
-          "name": "assistente_solicitacoes_resumo_length",
-          "value": "\"assistente_solicitacoes\".\"resumo\" IS NULL OR length(\"assistente_solicitacoes\".\"resumo\") <= 1200"
-        },
-        "assistente_solicitacoes_situacao_text": {
-          "name": "assistente_solicitacoes_situacao_text",
-          "value": "\"assistente_solicitacoes\".\"situacao\" IS NULL OR (typeof(\"assistente_solicitacoes\".\"situacao\") = 'text' AND length(trim(\"assistente_solicitacoes\".\"situacao\")) > 0)"
-        },
-        "assistente_solicitacoes_situacao_domain": {
-          "name": "assistente_solicitacoes_situacao_domain",
-          "value": "\"assistente_solicitacoes\".\"situacao\" IS NULL OR \"assistente_solicitacoes\".\"situacao\" IN ('nova', 'em_andamento', 'resolvida')"
-        },
-        "assistente_solicitacoes_lida_em_text": {
-          "name": "assistente_solicitacoes_lida_em_text",
-          "value": "\"assistente_solicitacoes\".\"lida_em\" IS NULL OR (typeof(\"assistente_solicitacoes\".\"lida_em\") = 'text' AND length(trim(\"assistente_solicitacoes\".\"lida_em\")) > 0)"
-        },
-        "assistente_solicitacoes_lida_em_length": {
-          "name": "assistente_solicitacoes_lida_em_length",
-          "value": "\"assistente_solicitacoes\".\"lida_em\" IS NULL OR length(\"assistente_solicitacoes\".\"lida_em\") <= 24"
-        },
-        "assistente_solicitacoes_lida_em_utc": {
-          "name": "assistente_solicitacoes_lida_em_utc",
-          "value": "\"assistente_solicitacoes\".\"lida_em\" IS NULL OR (length(\"assistente_solicitacoes\".\"lida_em\")=24 AND strftime('%Y-%m-%dT%H:%M:%fZ', \"assistente_solicitacoes\".\"lida_em\", '+0 days') IS NOT NULL AND strftime('%Y-%m-%dT%H:%M:%fZ', \"assistente_solicitacoes\".\"lida_em\", '+0 days') = \"assistente_solicitacoes\".\"lida_em\")"
-        },
-        "assistente_solicitacoes_lida_por_text": {
-          "name": "assistente_solicitacoes_lida_por_text",
-          "value": "\"assistente_solicitacoes\".\"lida_por\" IS NULL OR (typeof(\"assistente_solicitacoes\".\"lida_por\") = 'text' AND length(trim(\"assistente_solicitacoes\".\"lida_por\")) > 0)"
-        },
-        "assistente_solicitacoes_lida_por_length": {
-          "name": "assistente_solicitacoes_lida_por_length",
-          "value": "\"assistente_solicitacoes\".\"lida_por\" IS NULL OR length(\"assistente_solicitacoes\".\"lida_por\") <= 36"
-        },
-        "assistente_solicitacoes_lida_por_uuid": {
-          "name": "assistente_solicitacoes_lida_por_uuid",
-          "value": "\"assistente_solicitacoes\".\"lida_por\" IS NULL OR (length(\"assistente_solicitacoes\".\"lida_por\") = 36 AND substr(\"assistente_solicitacoes\".\"lida_por\",9,1) = '-' AND substr(\"assistente_solicitacoes\".\"lida_por\",14,1) = '-' AND substr(\"assistente_solicitacoes\".\"lida_por\",19,1) = '-' AND substr(\"assistente_solicitacoes\".\"lida_por\",24,1) = '-' AND length(replace(\"assistente_solicitacoes\".\"lida_por\",'-','')) = 32 AND replace(\"assistente_solicitacoes\".\"lida_por\",'-','') NOT GLOB '*[^0-9a-f]*')"
-        },
-        "assistente_solicitacoes_resolvida_em_text": {
-          "name": "assistente_solicitacoes_resolvida_em_text",
-          "value": "\"assistente_solicitacoes\".\"resolvida_em\" IS NULL OR (typeof(\"assistente_solicitacoes\".\"resolvida_em\") = 'text' AND length(trim(\"assistente_solicitacoes\".\"resolvida_em\")) > 0)"
-        },
-        "assistente_solicitacoes_resolvida_em_length": {
-          "name": "assistente_solicitacoes_resolvida_em_length",
-          "value": "\"assistente_solicitacoes\".\"resolvida_em\" IS NULL OR length(\"assistente_solicitacoes\".\"resolvida_em\") <= 24"
-        },
-        "assistente_solicitacoes_resolvida_em_utc": {
-          "name": "assistente_solicitacoes_resolvida_em_utc",
-          "value": "\"assistente_solicitacoes\".\"resolvida_em\" IS NULL OR (length(\"assistente_solicitacoes\".\"resolvida_em\")=24 AND strftime('%Y-%m-%dT%H:%M:%fZ', \"assistente_solicitacoes\".\"resolvida_em\", '+0 days') IS NOT NULL AND strftime('%Y-%m-%dT%H:%M:%fZ', \"assistente_solicitacoes\".\"resolvida_em\", '+0 days') = \"assistente_solicitacoes\".\"resolvida_em\")"
-        },
-        "assistente_solicitacoes_resolvida_por_text": {
-          "name": "assistente_solicitacoes_resolvida_por_text",
-          "value": "\"assistente_solicitacoes\".\"resolvida_por\" IS NULL OR (typeof(\"assistente_solicitacoes\".\"resolvida_por\") = 'text' AND length(trim(\"assistente_solicitacoes\".\"resolvida_por\")) > 0)"
-        },
-        "assistente_solicitacoes_resolvida_por_length": {
-          "name": "assistente_solicitacoes_resolvida_por_length",
-          "value": "\"assistente_solicitacoes\".\"resolvida_por\" IS NULL OR length(\"assistente_solicitacoes\".\"resolvida_por\") <= 36"
-        },
-        "assistente_solicitacoes_resolvida_por_uuid": {
-          "name": "assistente_solicitacoes_resolvida_por_uuid",
-          "value": "\"assistente_solicitacoes\".\"resolvida_por\" IS NULL OR (length(\"assistente_solicitacoes\".\"resolvida_por\") = 36 AND substr(\"assistente_solicitacoes\".\"resolvida_por\",9,1) = '-' AND substr(\"assistente_solicitacoes\".\"resolvida_por\",14,1) = '-' AND substr(\"assistente_solicitacoes\".\"resolvida_por\",19,1) = '-' AND substr(\"assistente_solicitacoes\".\"resolvida_por\",24,1) = '-' AND length(replace(\"assistente_solicitacoes\".\"resolvida_por\",'-','')) = 32 AND replace(\"assistente_solicitacoes\".\"resolvida_por\",'-','') NOT GLOB '*[^0-9a-f]*')"
-        },
-        "assistente_solicitacoes_leitura": {
-          "name": "assistente_solicitacoes_leitura",
-          "value": "(\"assistente_solicitacoes\".\"lida_em\" IS NULL)=(\"assistente_solicitacoes\".\"lida_por\" IS NULL)"
-        },
-        "assistente_solicitacoes_resolucao": {
-          "name": "assistente_solicitacoes_resolucao",
-          "value": "(\"assistente_solicitacoes\".\"situacao\"='resolvida' AND \"assistente_solicitacoes\".\"resolvida_em\" IS NOT NULL AND \"assistente_solicitacoes\".\"resolvida_por\" IS NOT NULL) OR (\"assistente_solicitacoes\".\"situacao\"!='resolvida' AND \"assistente_solicitacoes\".\"resolvida_em\" IS NULL AND \"assistente_solicitacoes\".\"resolvida_por\" IS NULL)"
         }
       }
     }

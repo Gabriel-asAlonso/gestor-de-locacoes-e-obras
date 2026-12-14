@@ -41,7 +41,32 @@ test('importador: simulação não grava; aplicação cria tudo e repetir não d
   assert.equal((await get(app, '/api/contratos', auth)).body.data.length, 1);
   const [stored] = (await get(app, '/api/contratos', auth)).body.data;
   assert.equal(stored.aluguelMensal, '10000.00');
+  assert.equal(stored.unidades[0].aluguelMensal, '10000.00', 'em contrato de unidade única, o aluguel total pode ser atribuído sem ambiguidade');
   assert.equal(stored.encargos.length, 2);
+});
+
+test('importador: exige a divisão explícita do aluguel quando o contrato tem várias unidades', async () => {
+  const multiUnit = {
+    lote: 'lote-aluguel-multi-unidade',
+    carteiras: [{ chave: 'c', nome: 'Carteira Multi Unidade', titularNome: 'Titular Multi', titularDocumento: '31.222.333/0001-02' }],
+    imoveis: [{ chave: 'i', carteira: 'c', nome: 'Imóvel Multi Unidade', endereco: 'Rua Multi, 1', tipo: 'outro' }],
+    unidades: [
+      { chave: 'u1', imovel: 'i', nome: 'Loja 1', tipo: 'sala_comercial', areaPrivativa: '40.00' },
+      { chave: 'u2', imovel: 'i', nome: 'Loja 2', tipo: 'sala_comercial', areaPrivativa: '45.00' },
+    ],
+    locatarios: [{ chave: 'l', tipoPessoa: 'PJ', nome: 'Lojas Multi Ltda', documento: '31.222.333/0001-03' }],
+    contratos: [{ chave: 'k', imovel: 'i', locatario: 'l', unidades: ['u1', 'u2'], inicio: '2026-01-01', terminoPrevisto: '2026-12-31',
+      aluguelMensal: '3000.00', diaVencimento: 10, encargos: [{ nome: 'Aluguel', natureza: 'aluguel', valorBase: null }] }],
+  };
+  await assert.rejects(() => importBatch(multiUnit, { apply: true, context: system }), /não será dividido automaticamente/);
+
+  const batchWithAllocation = { ...multiUnit, contratos: [{ ...multiUnit.contratos[0], alugueisPorUnidade: [
+    { unidade: 'u1', aluguelMensal: '1750.00' }, { unidade: 'u2', aluguelMensal: '1250.00' },
+  ] }] };
+  await importBatch(batchWithAllocation, { apply: true, context: system });
+  const stored = (await get(app, '/api/contratos?search=Lojas Multi', auth)).body.data[0];
+  assert.equal(stored.aluguelMensal, '3000.00');
+  assert.deepEqual(stored.unidades.map((unit) => [unit.nome, unit.aluguelMensal]).sort(([a], [b]) => a.localeCompare(b)), [['Loja 1', '1750.00'], ['Loja 2', '1250.00']]);
 });
 
 test('importador: reimportação preserva complemento do cliente mesmo com sincronizar legado', async () => {
@@ -128,6 +153,9 @@ test('importador: cadastros provisórios, obra concluída e pendências sincroni
   };
   const first = await importBatch(provisional, { apply: true, context: system });
   assert.equal(first.passos.filter((step) => step.entidade === 'contrato' && step.acao === 'criar').length, 2, 'duas salas do mesmo locatário viram dois contratos');
+  const importedContracts = (await get(app, '/api/contratos', auth)).body.data.filter((row) => row.locatarioNome === 'Teodoro (nome completo não informado)');
+  assert.equal(importedContracts.find((row) => row.aluguelMensal === '1700.00').unidades[0].aluguelMensal, '1700.00');
+  assert.equal(importedContracts.find((row) => row.aluguelMensal === '0.00').unidades[0].aluguelMensal, null, 'aluguel ausente permanece incompleto para correção pelo usuário');
   const again = await importBatch({ ...provisional, pendencias: [{ ...provisional.pendencias[0], descricao: 'Texto novo.' }] }, { apply: true, context: system });
   assert.ok(again.passos.every((step) => step.acao === 'existente'), JSON.stringify(again.passos.filter((step) => step.acao !== 'existente')));
   assert.deepEqual(again.pendencias, { inseridas: 0, atualizadas: 1, existentes: 0 });

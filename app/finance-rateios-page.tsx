@@ -1,187 +1,311 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { ArrowDownToLine, ArrowRight, ArrowUpFromLine, ArrowUpRight, Building2, CalendarDays, Check, ChevronDown, ChevronRight, FileText, Info, Network, SlidersHorizontal, TrendingDown, TrendingUp, UsersRound, X } from "lucide-react";
-import { ModalPortal } from "./modal-portal";
-import {
-  RATEIO_DEMO_PARTNERS, RATEIO_DEMO_PERIODS, RATEIO_DEMO_PROPERTIES, RATEIO_GENERAL_SHARES,
-  buildRateioSnapshot, getRateioHistory, getRateioShares, rateioMoney, rateioParticipation, rateioPercent, rateioPercentageInput, validRateioShares,
-  type RateioPartner, type RateioPartnerResult, type RateioProperty, type RateioRuleOverrides, type RateioSnapshot,
-} from "./finance-rateio-model";
-import "./finance-rateios.css";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { AlertTriangle, Building2, CalendarDays, Check, CircleHelp, Clock3, Coins, Download, FileText, History, Layers3, Plus, Printer, RefreshCw, Save, UsersRound } from "lucide-react";
+import { apiClient } from "./services/auth.service";
+import "./finance-rateios-operational.css";
 
-type View = "partners" | "properties" | "distribution";
-type Dialog = { kind: "rules" } | { kind: "partner"; id: string } | { kind: "property"; id: string } | { kind: "period" };
-const VIEWS: Array<{ id: View; label: string; icon: typeof UsersRound }> = [
-  { id: "partners", label: "Por sócio", icon: UsersRound },
-  { id: "properties", label: "Por imóvel", icon: Building2 },
-  { id: "distribution", label: "Distribuição", icon: Network },
-];
+type Unit = { id: string; nome: string; codigo: string | null; imovelId: string };
+type Property = { id: string; nome: string; codigo: string | null; unidades: Unit[] };
+type Partner = { id: string; nome: string };
+type Distribution = { socioId: string; socioNome: string; percentual: string };
+type Rule = { id: string; alvoTipo: "imovel" | "unidade"; imovelId: string; unidadeId: string | null; vigenteDesde: string; vigenteAte: string | null; distribuicoes: Distribution[] };
+type Configuration = { imoveis: Property[]; socios: Partner[]; regras: Rule[] };
+type ExpenseAllocation = { unidadeId: string; unidadeNome: string; valor: string };
+type PropertyExpense = { id: string; codigo: string | null; descricao: string; fornecedor: string; valor: string; vencimento: string; alocacoes: ExpenseAllocation[] };
+type Tab = "apuracao" | "regras" | "despesas";
+type ApurationTarget = { key: string; tipo: "imovel" | "unidade"; imovelId: string; imovelNome: string; unidadeId: string | null; unidadeNome: string | null; receitasCents: number; despesasCents: number; resultadoCents: number; saldoAnteriorCents: number; resultadoDisponivelCents: number; saldoNegativoSeguinteCents: number; regraCompleta: boolean; regraDistribuicoes: Array<{ socioId: string; socioNome: string; percentualCentesimos: number; valorCents: number }>; movimentos: Array<{ tipo: "receita" | "despesa"; descricao: string; referencia: string; data: string; valorCents: number }> };
+type ApurationPartner = { socioId: string; socioNome: string; totalCents: number; itens: Array<{ alvoKey: string; alvoNome: string; valorCents: number; percentualCentesimos: number }> };
+type Apuration = { competencia: string; geradaEm: string; estado: "aberto" | "fechado"; versaoFechamento: number | null; totalReceitasCents: number; totalDespesasCents: number; resultadoCents: number; receitasAlocadasCents: number; despesasAlocadasCents: number; pendencias: string[]; avisos: string[]; alvos: ApurationTarget[]; socios: ApurationPartner[] };
+type CloseVersion = { id: string; competencia: string; versao: number; motivo: string | null; fechadoEm: string; totalReceitasCents: number; totalDespesasCents: number; resultadoCents: number; demonstrativo: Apuration };
+type ApurationResponse = Apuration & { fechamentoAtual: CloseVersion | null };
 
-function Avatar({ partner, series }: { partner: RateioPartner; series?: number }) {
-  return <span className="rr-avatar" aria-hidden="true" style={series === undefined ? undefined : { "--rr-series": "var(--rr-series-" + (series + 1) + ")" } as CSSProperties}>{partner.initials}</span>;
+const money = (value: string | number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(Number(value) || 0);
+const percentLabel = (value: number) => `${new Intl.NumberFormat("pt-BR", { minimumFractionDigits: value % 1 ? 2 : 0, maximumFractionDigits: 2 }).format(value)}%`;
+const periodNow = () => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`; };
+const periodLabel = (period: string) => {
+  const [year, month] = period.split("-").map(Number);
+  return new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(new Date(year!, month! - 1, 1));
+};
+const asCents = (value: string | number) => Math.round((Number(value) || 0) * 100);
+
+function getRule(rules: Rule[], type: "imovel" | "unidade", propertyId: string, unitId: string | null, period: string) {
+  return rules.find(rule => rule.alvoTipo === type && rule.imovelId === propertyId && rule.unidadeId === unitId
+    && rule.vigenteDesde <= period && (!rule.vigenteAte || period < rule.vigenteAte));
 }
-function Cover({ property }: { property: Pick<RateioProperty, "cover" | "name"> }) {
-  const [failed, setFailed] = useState(false);
-  return failed ? <span className="rr-cover-fallback"><Building2 aria-hidden="true" /></span> : <img src={property.cover} alt="" onError={() => setFailed(true)} />;
-}
-function Delta({ current, previous }: { current: number; previous?: number }) {
-  if (!previous) return <span className="rr-delta is-neutral">Primeiro período</span>;
-  const change = (current - previous) / Math.abs(previous) * 100;
-  const Icon = change < 0 ? TrendingDown : TrendingUp;
-  return <span className={"rr-delta " + (change < 0 ? "is-negative" : "")}><Icon aria-hidden="true" />{change > 0 ? "+" : ""}{new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(change)}%</span>;
+
+function ruleTotal(rule?: Rule) {
+  return (rule?.distribuicoes ?? []).reduce((total, item) => total + asCents(item.percentual), 0);
 }
 
 export function FinanceRateiosPage() {
-  const [view, setView] = useState<View>("partners");
-  const [periodId, setPeriodId] = useState(RATEIO_DEMO_PERIODS.at(-1)!.id);
-  const [propertyFilter, setPropertyFilter] = useState("all");
-  const [partnerId, setPartnerId] = useState(RATEIO_DEMO_PARTNERS[0].id);
-  const [propertyFocus, setPropertyFocus] = useState("horizonte");
-  const [rules, setRules] = useState<RateioRuleOverrides>({});
-  const [dialog, setDialog] = useState<Dialog | null>(null);
-  const [previewNotice, setPreviewNotice] = useState(false);
-  const closeDialog = useCallback(() => setDialog(null), []);
-  const snapshot = useMemo(() => buildRateioSnapshot(periodId, propertyFilter, rules), [periodId, propertyFilter, rules]);
-  const allProperties = useMemo(() => buildRateioSnapshot(periodId, "all", rules), [periodId, rules]);
-  const previousId = RATEIO_DEMO_PERIODS[RATEIO_DEMO_PERIODS.findIndex(period => period.id === periodId) - 1]?.id;
-  const previous = useMemo(() => previousId ? buildRateioSnapshot(previousId, propertyFilter, rules) : undefined, [previousId, propertyFilter, rules]);
-  const partner = snapshot.partners.find(item => item.id === partnerId) ?? snapshot.partners[0];
-  const focusedProperty = snapshot.properties.find(item => item.id === propertyFocus) ?? snapshot.properties[0];
-  const history = useMemo(() => getRateioHistory(partnerId, periodId, propertyFilter, rules), [partnerId, periodId, propertyFilter, rules]);
-  const openProperty = (id: string) => setDialog({ kind: "property", id });
+  const [configuration, setConfiguration] = useState<Configuration | null>(null);
+  const [selectedPropertyId, setSelectedPropertyId] = useState("");
+  const [period, setPeriod] = useState(periodNow);
+  const [tab, setTab] = useState<Tab>("apuracao");
+  const [targetType, setTargetType] = useState<"imovel" | "unidade">("imovel");
+  const [targetUnitId, setTargetUnitId] = useState("");
+  const [percentages, setPercentages] = useState<Record<string, string>>({});
+  const [expenses, setExpenses] = useState<PropertyExpense[]>([]);
+  const [expenseDraftId, setExpenseDraftId] = useState("");
+  const [expenseDraft, setExpenseDraft] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+  const [loadingExpenses, setLoadingExpenses] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
-  return <div className="rateio-page">
-    <section className="page-heading">
-      <div><p className="eyebrow">Gestão financeira</p><h1>Rateios</h1><p>O resultado dos seus imóveis. A participação de cada sócio.</p></div>
-      <div className="rr-heading-actions"><button type="button" className="secondary-button" onClick={() => setDialog({ kind: "rules" })}><SlidersHorizontal aria-hidden="true" />Regras de divisão</button><button type="button" className="primary-button" onClick={() => setDialog({ kind: "period" })}><CalendarDays aria-hidden="true" />Ver apuração</button></div>
+  useEffect(() => {
+    const controller = new AbortController();
+    apiClient.request<Configuration>("/rateios/configuracoes", { signal: controller.signal })
+      .then(data => { setConfiguration(data); setSelectedPropertyId(current => current || data.imoveis[0]?.id || ""); })
+      .catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Não foi possível carregar as regras."); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, []);
+
+  const selectedProperty = configuration?.imoveis.find(property => property.id === selectedPropertyId);
+  const selectedRule = useMemo(() => {
+    if (!configuration || !selectedProperty) return undefined;
+    if (targetType === "imovel") return getRule(configuration.regras, "imovel", selectedProperty.id, null, period);
+    return getRule(configuration.regras, "unidade", selectedProperty.id, targetUnitId || null, period)
+      ?? getRule(configuration.regras, "imovel", selectedProperty.id, null, period);
+  }, [configuration, period, selectedProperty, targetType, targetUnitId]);
+  const exactTargetRule = targetType === "imovel" ? selectedRule : configuration && selectedProperty
+    ? getRule(configuration.regras, "unidade", selectedProperty.id, targetUnitId || null, period) : undefined;
+  const currentTotal = Object.values(percentages).reduce((total, value) => total + asCents(value), 0);
+  const currentRules = (configuration?.regras ?? []).filter(rule => rule.vigenteDesde <= period && (!rule.vigenteAte || period < rule.vigenteAte));
+  const propertyRuleCount = currentRules.filter(rule => rule.alvoTipo === "imovel").length;
+  const unitRuleCount = currentRules.filter(rule => rule.alvoTipo === "unidade").length;
+  const draftCount = currentRules.filter(rule => ruleTotal(rule) !== 10_000).length;
+
+  useEffect(() => {
+    if (!configuration || !selectedProperty) return;
+    const chosen = targetType === "imovel"
+      ? getRule(configuration.regras, "imovel", selectedProperty.id, null, period)
+      : getRule(configuration.regras, "unidade", selectedProperty.id, targetUnitId || null, period)
+        ?? getRule(configuration.regras, "imovel", selectedProperty.id, null, period);
+    const values = Object.fromEntries(configuration.socios.map(partner => [partner.id,
+      chosen?.distribuicoes.find(item => item.socioId === partner.id)?.percentual ?? "0"]));
+    setPercentages(values);
+  }, [configuration, period, selectedProperty, targetType, targetUnitId]);
+
+  useEffect(() => {
+    if (targetType !== "unidade" || selectedProperty?.unidades.some(unit => unit.id === targetUnitId)) return;
+    setTargetUnitId(selectedProperty?.unidades[0]?.id ?? "");
+  }, [selectedProperty, targetType, targetUnitId]);
+
+  useEffect(() => {
+    if (tab !== "despesas" || !selectedPropertyId) return;
+    const controller = new AbortController();
+    setLoadingExpenses(true);
+    setExpenseDraftId("");
+    apiClient.request<{ data: PropertyExpense[] }>(`/rateios/imoveis/${selectedPropertyId}/despesas`, { signal: controller.signal })
+      .then(result => setExpenses(result.data))
+      .catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Não foi possível carregar as despesas deste imóvel."); })
+      .finally(() => { if (!controller.signal.aborted) setLoadingExpenses(false); });
+    return () => controller.abort();
+  }, [selectedPropertyId, tab]);
+
+  const selectProperty = (id: string) => { setSelectedPropertyId(id); setError(""); setNotice(""); setTargetType("imovel"); setTargetUnitId(""); };
+  const selectTarget = (type: "imovel" | "unidade", unitId = "") => { setTargetType(type); setTargetUnitId(unitId); setError(""); setNotice(""); };
+
+  const saveRule = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selectedProperty || !configuration || currentTotal > 10_000) return;
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const result = await apiClient.request<Configuration>("/rateios/regras", { method: "POST", body: JSON.stringify({
+        alvoTipo: targetType, imovelId: selectedProperty.id, unidadeId: targetType === "unidade" ? targetUnitId : null,
+        vigenteDesde: period,
+        distribuicoes: configuration.socios.map(partner => ({ socioId: partner.id, percentual: (Number(percentages[partner.id]) || 0).toFixed(2) })).filter(row => Number(row.percentual) > 0),
+      }) });
+      setConfiguration(result);
+      setNotice(currentTotal === 10_000 ? "Regra salva. Ela será carregada automaticamente nas próximas competências." : "Rascunho salvo. A apuração ficará bloqueada até a soma chegar a 100%.");
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível salvar a regra."); }
+    finally { setSaving(false); }
+  };
+
+  const beginExpenseEdit = (expense: PropertyExpense) => {
+    setExpenseDraftId(expense.id);
+    setExpenseDraft(Object.fromEntries(selectedProperty?.unidades.map(unit => [unit.id,
+      expense.alocacoes.find(item => item.unidadeId === unit.id)?.valor ?? ""] ) ?? []));
+    setError(""); setNotice("");
+  };
+  const saveExpenseSplit = async (expense: PropertyExpense) => {
+    const alocacoes = Object.entries(expenseDraft).filter(([, value]) => Number(value) > 0)
+      .map(([unidadeId, valor]) => ({ unidadeId, valor: Number(valor).toFixed(2) }));
+    const sum = alocacoes.reduce((total, item) => total + asCents(item.valor), 0);
+    if (alocacoes.length && sum !== asCents(expense.valor)) {
+      setError("A soma distribuída deve ser igual ao valor total da despesa."); return;
+    }
+    setSaving(true); setError(""); setNotice("");
+    try {
+      await apiClient.request(`/rateios/despesas/${expense.id}/unidades`, { method: "PUT", body: JSON.stringify({ alocacoes }) });
+      const result = await apiClient.request<{ data: PropertyExpense[] }>(`/rateios/imoveis/${selectedPropertyId}/despesas`);
+      setExpenses(result.data); setExpenseDraftId("");
+      setNotice(alocacoes.length ? "Distribuição da despesa salva para as unidades." : "Distribuição manual removida; a despesa continua vinculada ao imóvel.");
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível salvar a distribuição."); }
+    finally { setSaving(false); }
+  };
+
+  if (tab === "apuracao") return <FinanceRateiosApuration period={period} onPeriodChange={setPeriod} onTabChange={setTab} />;
+
+  return <div className="rateios-page">
+    <header className="page-heading rateios-heading">
+      <div><p className="eyebrow">Financeiro · Patrimônio</p><h1>Rateios</h1><p>Configure as participações dos sócios e classifique despesas por unidade.</p></div>
+      <label className="rateios-period"><CalendarDays aria-hidden="true" /><span>Competência</span><input aria-label="Competência das regras" type="month" value={period} onChange={event => { if (event.target.value) setPeriod(event.target.value); setNotice(""); }} /></label>
+    </header>
+    <section className="rateios-summary" aria-label="Resumo das regras na competência selecionada">
+      <article><span className="rateios-summary-icon"><Building2 aria-hidden="true" /></span><small>Regras de imóvel</small><strong>{propertyRuleCount}</strong><span>vigentes em {periodLabel(period)}</span></article>
+      <article><span className="rateios-summary-icon"><Layers3 aria-hidden="true" /></span><small>Exceções por unidade</small><strong>{unitRuleCount}</strong><span>substituem a regra do imóvel</span></article>
+      <article className={draftCount ? "is-pending" : "is-ready"}><span className="rateios-summary-icon">{draftCount ? <AlertTriangle aria-hidden="true" /> : <Check aria-hidden="true" />}</span><small>Regras incompletas</small><strong>{draftCount}</strong><span>{draftCount ? "precisam fechar em 100%" : "nenhum rascunho nesta competência"}</span></article>
     </section>
-    <section className="rr-summary" aria-label="Resultado do período selecionado">
-      <div className="rr-summary-lead"><span>Resultado atribuído aos sócios</span><strong>{rateioMoney(snapshot.netCents)}</strong><small><Delta current={snapshot.netCents} previous={previous?.netCents} />{previous ? "em relação ao período anterior" : "no período selecionado"}</small></div>
-      <div className="rr-metric is-income"><span className="rr-metric-icon"><ArrowDownToLine aria-hidden="true" /></span><small>Receitas consideradas</small><strong>{rateioMoney(snapshot.incomeCents)}</strong><span>recebimentos do período</span></div>
-      <div className="rr-metric is-expense"><span className="rr-metric-icon"><ArrowUpFromLine aria-hidden="true" /></span><small>Despesas consideradas</small><strong>{rateioMoney(snapshot.expenseCents)}</strong><span>custos incluídos na apuração</span></div>
-      <div className="rr-metric"><span className="rr-metric-icon"><UsersRound aria-hidden="true" /></span><small>Participantes</small><strong>{snapshot.partners.filter(item => item.totalCents !== 0).length} sócios</strong><span>{snapshot.properties.length} {snapshot.properties.length === 1 ? "imóvel" : "imóveis"} na apuração</span></div>
-    </section>
-    <div className="rr-toolbar">
-      <nav className="rr-view-tabs" role="tablist" aria-label="Visualização dos rateios">{VIEWS.map(({ id, label, icon: Icon }, index) => <button key={id} id={"rr-tab-" + id} role="tab" type="button" aria-selected={view === id} aria-controls="rr-view-panel" tabIndex={view === id ? 0 : -1} onClick={() => setView(id)} onKeyDown={event => {
-        const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-        if (!offset && event.key !== "Home" && event.key !== "End") return;
-        event.preventDefault();
-        const next = event.key === "Home" ? 0 : event.key === "End" ? VIEWS.length - 1 : (index + offset + VIEWS.length) % VIEWS.length;
-        setView(VIEWS[next].id);
-        (event.currentTarget.parentElement?.children[next] as HTMLButtonElement | undefined)?.focus();
-      }}><Icon aria-hidden="true" />{label}</button>)}</nav>
-      <div className="rr-filters"><label className="rr-filter rr-period"><span className="sr-only">Período do rateio</span><CalendarDays aria-hidden="true" /><select aria-label="Período do rateio" value={periodId} onChange={event => setPeriodId(event.target.value)}>{RATEIO_DEMO_PERIODS.slice().reverse().map(period => <option key={period.id} value={period.id}>{period.label}</option>)}</select><ChevronDown aria-hidden="true" /></label><label className="rr-filter rr-property-filter"><span className="sr-only">Filtrar imóveis do rateio</span><select aria-label="Filtrar imóveis do rateio" value={propertyFilter} onChange={event => setPropertyFilter(event.target.value)}><option value="all">{RATEIO_DEMO_PROPERTIES.length} imóveis</option>{RATEIO_DEMO_PROPERTIES.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}</select><ChevronDown aria-hidden="true" /></label><span className="rr-demo-badge"><i />Demonstração</span></div>
+    {(error || notice) && <div className={`rateios-feedback ${error ? "is-error" : "is-success"}`} role={error ? "alert" : "status"}>{error ? <AlertTriangle aria-hidden="true" /> : <Check aria-hidden="true" />}<span>{error || notice}</span><button type="button" onClick={() => { setError(""); setNotice(""); }} aria-label="Fechar aviso">×</button></div>}
+    <div className="rateios-layout">
+      <aside className="rateios-property-list" aria-label="Selecionar imóvel">
+        <div className="rateios-panel-heading"><div><span className="rateios-overline">PATRIMÔNIO</span><h2>Imóveis</h2></div><span>{configuration?.imoveis.length ?? 0}</span></div>
+        {loading ? <p className="rateios-empty">Carregando imóveis…</p> : configuration?.imoveis.length ? configuration.imoveis.map(property => {
+          const activeRule = getRule(configuration.regras, "imovel", property.id, null, period);
+          return <button type="button" key={property.id} className={`rateios-property-option ${selectedPropertyId === property.id ? "is-selected" : ""}`} onClick={() => selectProperty(property.id)} aria-pressed={selectedPropertyId === property.id}>
+            <span className="rateios-building-icon"><Building2 aria-hidden="true" /></span><span className="rateios-property-text"><strong>{property.nome}</strong><small>{property.unidades.length} {property.unidades.length === 1 ? "unidade" : "unidades"}</small></span>
+            <i className={activeRule ? (ruleTotal(activeRule) === 10_000 ? "is-ready" : "is-pending") : "is-empty"} aria-label={activeRule ? (ruleTotal(activeRule) === 10_000 ? "Regra completa" : "Regra incompleta") : "Sem regra"} />
+          </button>;
+        }) : <p className="rateios-empty">Cadastre um imóvel antes de configurar o rateio.</p>}
+      </aside>
+
+      <main className="rateios-main">
+        <div className="rateios-main-header"><div><span className="rateios-overline">CONFIGURAÇÃO DO RESULTADO</span><h2>{selectedProperty?.nome ?? "Selecione um imóvel"}</h2><p>Regras salvas valem a partir da competência indicada e seguem para os meses seguintes.</p></div><span className="rateios-main-month"><Clock3 aria-hidden="true" />{periodLabel(period)}</span></div>
+        <nav className="rateios-tabs" aria-label="Configurações de rateio"><button type="button" onClick={() => setTab("apuracao")}>Apuração mensal</button><button type="button" className={tab === "regras" ? "is-active" : ""} aria-current={tab === "regras" ? "page" : undefined} onClick={() => { setTab("regras"); setError(""); }}>Participação dos sócios</button><button type="button" className={tab === "despesas" ? "is-active" : ""} aria-current={tab === "despesas" ? "page" : undefined} onClick={() => { setTab("despesas"); setError(""); }}>Despesas por unidade</button></nav>
+        {!selectedProperty && !loading ? <div className="rateios-empty-panel"><Building2 aria-hidden="true" /><h3>Nenhum imóvel disponível</h3><p>Cadastre um imóvel no módulo patrimonial para começar.</p></div> : tab === "regras" ? <div className="rateios-rule-workspace">
+          <section className="rateios-rule-editor">
+            <div className="rateios-section-title"><div><span className="rateios-step">01</span><div><h3>Defina a divisão</h3><p>Você pode salvar um rascunho e completá-lo depois.</p></div></div><span className={`rateios-rule-status ${exactTargetRule ? (ruleTotal(exactTargetRule) === 10_000 ? "is-ready" : "is-pending") : "is-inherited"}`}>{exactTargetRule ? (ruleTotal(exactTargetRule) === 10_000 ? "Completa" : "Rascunho") : targetType === "unidade" && selectedRule ? "Herdada do imóvel" : "Nova regra"}</span></div>
+            <div className="rateios-target-fields"><label>Aplicar a<select value={targetType} onChange={event => selectTarget(event.target.value as "imovel" | "unidade", selectedProperty?.unidades[0]?.id ?? "")}><option value="imovel">Todo o imóvel</option><option value="unidade" disabled={!selectedProperty?.unidades.length}>Uma unidade específica</option></select></label>{targetType === "unidade" && <label>Unidade<select value={targetUnitId} onChange={event => selectTarget("unidade", event.target.value)}>{selectedProperty?.unidades.map(unit => <option key={unit.id} value={unit.id}>{unit.nome}{unit.codigo ? ` · ${unit.codigo}` : ""}</option>)}</select></label>}</div>
+            {targetType === "unidade" && <p className="rateios-inheritance-note"><CircleHelp aria-hidden="true" />Uma regra específica substitui a participação do imóvel. Sem ela, esta unidade herda a regra do imóvel.</p>}
+            <form onSubmit={event => void saveRule(event)}>
+              <div className="rateios-partner-heading"><span>Sócio</span><span>Participação</span></div>
+              {!configuration?.socios.length ? <p className="rateios-empty">Cadastre sócios antes de montar uma regra. Você ainda pode salvar um rascunho vazio.</p> : configuration.socios.map(partner => <label className="rateios-partner-row" key={partner.id}><span className="rateios-partner-avatar"><UsersRound aria-hidden="true" /></span><span className="rateios-partner-name"><strong>{partner.nome}</strong><small>Sócio cadastrado</small></span><span className="rateios-percent-input"><input type="number" min="0" max="100" step="0.01" inputMode="decimal" aria-label={`Participação de ${partner.nome}`} value={percentages[partner.id] ?? "0"} onChange={event => setPercentages(current => ({ ...current, [partner.id]: event.target.value }))} /><span>%</span></span></label>)}
+              <div className={`rateios-total ${currentTotal === 10_000 ? "is-ready" : currentTotal > 10_000 ? "is-error" : "is-pending"}`}><span>Total distribuído</span><strong>{percentLabel(currentTotal / 100)}</strong><small>{currentTotal === 10_000 ? "A regra está pronta para uma futura apuração." : currentTotal > 10_000 ? "A soma não pode ultrapassar 100%." : "Rascunho permitido; a apuração ficará bloqueada até 100%."}</small></div>
+              <div className="rateios-form-footer"><span><CalendarDays aria-hidden="true" />Válida a partir de {periodLabel(period)}</span><button type="submit" className="primary-button" disabled={saving || !selectedProperty || currentTotal > 10_000}><Save aria-hidden="true" />{saving ? "Salvando…" : currentTotal === 10_000 ? "Salvar regra" : "Salvar rascunho"}</button></div>
+            </form>
+          </section>
+          <aside className="rateios-rule-overview"><div className="rateios-overview-heading"><span className="rateios-overline">VISÃO DA COMPETÊNCIA</span><h3>Regras aplicadas</h3><p>Unidades herdam o imóvel até uma exceção ser cadastrada.</p></div>
+            {selectedProperty && <RuleSummary title={selectedProperty.nome} subtitle="Regra do imóvel" rule={getRule(configuration?.regras ?? [], "imovel", selectedProperty.id, null, period)} />}
+            {selectedProperty?.unidades.map(unit => { const own = getRule(configuration?.regras ?? [], "unidade", selectedProperty.id, unit.id, period); const effective = own ?? getRule(configuration?.regras ?? [], "imovel", selectedProperty.id, null, period); return <button type="button" key={unit.id} className="rateios-unit-summary" onClick={() => { selectTarget("unidade", unit.id); window.scrollTo({ top: 0, behavior: "smooth" }); }}><span><strong>{unit.nome}</strong><small>{own ? "Regra própria" : effective ? "Herdada do imóvel" : "Sem regra"}</small></span><b className={effective ? (ruleTotal(effective) === 10_000 ? "is-ready" : "is-pending") : "is-empty"}>{effective ? percentLabel(ruleTotal(effective) / 100) : "—"}</b></button>; })}
+          </aside>
+        </div> : <section className="rateios-expenses-panel">
+          <div className="rateios-expenses-intro"><span className="rateios-step">02</span><div><h3>Divida despesas do imóvel entre unidades</h3><p>Use esta opção para custos comuns. Despesas vinculadas a uma unidade específica já ficam classificadas individualmente.</p></div></div>
+          {loadingExpenses ? <p className="rateios-empty">Carregando despesas…</p> : expenses.length ? <div className="rateios-expense-list">{expenses.map(expense => {
+            const allocated = expense.alocacoes.reduce((total, item) => total + asCents(item.valor), 0);
+            const editing = expenseDraftId === expense.id;
+            const draftTotal = Object.values(expenseDraft).reduce((total, value) => total + asCents(value), 0);
+            const validDraft = draftTotal === 0 || draftTotal === asCents(expense.valor);
+            return <article className={`rateios-expense-card ${editing ? "is-editing" : ""}`} key={expense.id}>
+              <div className="rateios-expense-summary"><div><span className="rateios-expense-code">{expense.codigo ?? "Despesa"} · {expense.fornecedor}</span><h4>{expense.descricao}</h4><small>Vencimento {new Intl.DateTimeFormat("pt-BR").format(new Date(`${expense.vencimento}T12:00:00`))}</small></div><div className="rateios-expense-amount"><small>Valor total</small><strong>{money(expense.valor)}</strong><span className={allocated ? "is-ready" : "is-empty"}>{allocated ? `${expense.alocacoes.length} unidades · ${money(allocated / 100)}` : "Sem divisão por unidade"}</span></div><button type="button" className="secondary-button" onClick={() => editing ? setExpenseDraftId("") : beginExpenseEdit(expense)}>{editing ? "Cancelar" : <><Plus aria-hidden="true" />{allocated ? "Editar divisão" : "Dividir"}</>}</button></div>
+              {editing && <div className="rateios-expense-editor"><div className="rateios-partner-heading"><span>Unidade</span><span>Valor alocado</span></div>{selectedProperty?.unidades.map(unit => <label className="rateios-allocation-row" key={unit.id}><span><Building2 aria-hidden="true" /><strong>{unit.nome}</strong></span><span className="rateios-percent-input"><input type="number" min="0" step="0.01" inputMode="decimal" aria-label={`Valor da despesa alocado a ${unit.nome}`} placeholder="0,00" value={expenseDraft[unit.id] ?? ""} onChange={event => setExpenseDraft(current => ({ ...current, [unit.id]: event.target.value }))} /><span>R$</span></span></label>)}<div className={`rateios-total ${validDraft ? "is-ready" : "is-error"}`}><span>Total dividido</span><strong>{money(draftTotal / 100)}</strong><small>{draftTotal === 0 ? "Sem valores: a despesa permanece no nível do imóvel." : validDraft ? "A distribuição fecha com o valor da despesa." : `Faltam ${money(Math.abs(asCents(expense.valor) - draftTotal) / 100)} para fechar o total.`}</small></div><div className="rateios-form-footer"><span>O mesmo lançamento será repartido; não cria despesas duplicadas.</span><button type="button" className="primary-button" disabled={saving || !validDraft || (!draftTotal && !expense.alocacoes.length)} onClick={() => void saveExpenseSplit(expense)}><Save aria-hidden="true" />{saving ? "Salvando…" : draftTotal === 0 ? "Remover divisão" : "Salvar divisão"}</button></div></div>}
+            </article>;
+          })}</div> : <div className="rateios-empty-panel"><Coins aria-hidden="true" /><h3>Nenhuma despesa vinculada diretamente ao imóvel</h3><p>Ao cadastrar uma despesa, selecione “Imóvel” na alocação para disponibilizá-la aqui.</p></div>}
+        </section>}
+        <footer className="rateios-page-note"><CircleHelp aria-hidden="true" /><span>As alterações nas regras são auditadas e passam a valer na competência definida; fechamentos já registrados mantêm seus demonstrativos como histórico.</span></footer>
+      </main>
     </div>
-    {previewNotice && <div className="rr-preview-notice" role="status"><Check aria-hidden="true" /><span>Os percentuais foram aplicados à demonstração.</span><button type="button" aria-label="Fechar aviso" onClick={() => setPreviewNotice(false)}><X aria-hidden="true" /></button></div>}
-    <section id="rr-view-panel" role="tabpanel" aria-labelledby={"rr-tab-" + view}>
-      {view === "partners" && <><div className="rr-section-heading"><div><h2>A carteira de cada sócio</h2><p>Selecione uma pessoa e explore o patrimônio que forma seu resultado.</p><small className="rr-swipe-hint">Deslize para escolher outro sócio</small></div><span className="rr-tag">{snapshot.period.label}</span></div><section className="rr-personal-workspace" aria-label="Carteira individual">
-        <aside className="rr-partner-directory" aria-label="Selecionar sócio"><span className="rr-directory-label">Sócios · {snapshot.partners.length}</span><div className="rr-directory-list">{snapshot.partners.map(item => <button key={item.id} type="button" className={"rr-directory-person " + (item.id === partner.id ? "is-selected" : "")} aria-pressed={item.id === partner.id} onClick={() => setPartnerId(item.id)}><Avatar partner={item} /><span><strong title={item.name}>{item.name}</strong><small>{rateioMoney(item.totalCents, true)}</small></span><ChevronRight aria-hidden="true" /></button>)}</div><div className="rr-directory-total"><span>Resultado de todos os sócios</span><strong>{rateioMoney(snapshot.netCents, true)}</strong></div></aside>
-        <div className="rr-personal-main">
-          <header className="rr-personal-identity"><div className="rr-personal-name"><Avatar partner={partner} /><div><h3>{partner.name}</h3><small>{partner.sources.filter(source => source.amountCents !== 0).length} imóveis · {partner.sources.filter(source => source.specificRule && source.amountCents !== 0).length} regras específicas</small></div></div><div className="rr-personal-net"><small>Resultado atribuído em {snapshot.period.label.toLocaleLowerCase("pt-BR")}</small><strong>{rateioMoney(partner.totalCents)}</strong></div></header>
-          <PartnerPortfolio partner={partner} onOpen={openProperty} />
-          <div className="rr-personal-bottom"><Concentration partner={partner} onRules={() => setDialog({ kind: "rules" })} /><figure className="rr-history"><figcaption><span><strong>Evolução do resultado</strong><small>Últimos {history.length} {history.length === 1 ? "mês" : "meses"}</small></span><Delta current={partner.totalCents} previous={previous?.partners.find(item => item.id === partner.id)?.totalCents} /></figcaption><ol className="rr-history-bars">{history.map(period => <li key={period.id}><button type="button" onClick={() => setPeriodId(period.id)} aria-pressed={period.id === periodId} aria-label={period.label + ": " + rateioMoney(period.amountCents)} title={period.label + " · " + rateioMoney(period.amountCents)} className={period.id === periodId ? "is-current" : ""}><span className="rr-history-track"><i style={{ "--rr-bar-size": Math.max(3, Math.abs(period.amountCents) / Math.max(1, ...history.map(item => Math.abs(item.amountCents))) * 100) + "%" } as CSSProperties} /></span><small>{period.shortLabel}</small></button></li>)}</ol></figure></div>
-          <div className="rr-personal-link"><span>Valores atribuídos conforme a regra de cada imóvel.</span><button className="rr-text-button rr-personal-statement" type="button" onClick={() => setDialog({ kind: "partner", id: partner.id })}><FileText aria-hidden="true" />Abrir demonstrativo <ArrowRight aria-hidden="true" /></button></div>
-        </div>
-      </section></>}
-      {view === "properties" && <PropertyView snapshot={snapshot} selected={focusedProperty} onSelect={setPropertyFocus} onOpen={openProperty} />}
-      {view === "distribution" && <DistributionView snapshot={snapshot} selected={focusedProperty} onSelect={setPropertyFocus} onRules={() => setDialog({ kind: "rules" })} />}
-    </section>
-    <p className="rr-demo-note"><Info aria-hidden="true" /><span>Dados de demonstração para validação visual. Seleções e simulações não alteram registros financeiros.</span></p>
-    {dialog && <RateioDrawer title={dialog.kind === "rules" ? "Regras de divisão" : dialog.kind === "period" ? "Apuração do período" : "Demonstrativo"} onClose={closeDialog}>
-      {dialog.kind === "rules" ? <RulePreview overrides={rules} onApply={(target, shares) => { setRules(current => ({ ...current, [target]: shares })); setPreviewNotice(true); closeDialog(); }} /> : <Statement dialog={dialog} snapshot={snapshot} allProperties={allProperties} />}
-    </RateioDrawer>}
   </div>;
 }
 
-function PartnerPortfolio({ partner, onOpen }: { partner: RateioPartnerResult; onOpen: (id: string) => void }) {
-  const sources = partner.sources.filter(source => source.amountCents !== 0).sort((a, b) => Math.abs(b.amountCents) - Math.abs(a.amountCents));
-  if (!sources.length) return <div className="rr-empty"><Building2 aria-hidden="true" /><strong>Sem participação neste recorte</strong><p>Selecione outro imóvel ou sócio para consultar o resultado.</p></div>;
-  const split = sources.length === 4 ? 2 : sources.length === 3 ? 1 : sources.length;
-  const groups = [sources.slice(0, split), sources.slice(split)].filter(group => group.length);
-  return <>
-    <div className="rr-mosaic-heading"><h4>O patrimônio por trás do resultado</h4><span>Participação por imóvel</span></div>
-    <div className="rr-portfolio-mosaic">{groups.map((group, index) => <div className={"rr-mosaic-level " + (index ? "is-compact" : "")} key={index}>
-      {group.map(source => <button key={source.id} type="button" className="rr-source-tile" onClick={() => onOpen(source.id)} aria-label={"Ver demonstrativo de " + source.name + ", resultado atribuído: " + rateioMoney(source.amountCents) + ", participação no imóvel: " + rateioParticipation(source.participation) + ", " + rateioPercent(source.amountCents, partner.totalCents) + " do resultado de " + partner.name} style={{ flexGrow: Math.max(1, Math.abs(source.amountCents)), flexBasis: 0 }}>
-        <span className="rr-source-cover"><Cover property={source} /><span className="rr-source-open" aria-hidden="true"><ArrowUpRight /></span></span>
-        <span className="rr-source-data">
-          <strong>{source.name}</strong><b>{rateioMoney(source.amountCents, true)}</b>
-          <small>Participação no imóvel: <strong>{rateioParticipation(source.participation)}</strong></small>
-          <small className="rr-result-share"><strong>{rateioPercent(source.amountCents, partner.totalCents)}</strong> do resultado de {partner.name.split(" ")[0]}</small>
-        </span>
-      </button>)}
-    </div>)}</div>
-  </>;
+function RuleSummary({ title, subtitle, rule }: { title: string; subtitle: string; rule?: Rule }) {
+  const total = ruleTotal(rule);
+  return <section className="rateios-rule-summary"><header><span className="rateios-overline">{subtitle}</span><strong>{title}</strong></header>{rule ? <><div className="rateios-rule-summary-total"><b className={total === 10_000 ? "is-ready" : "is-pending"}>{percentLabel(total / 100)}</b><small>{total === 10_000 ? "distribuído" : "rascunho"}</small></div><div className="rateios-summary-shares">{rule.distribuicoes.map(item => <div key={item.socioId}><span>{item.socioNome}</span><b>{percentLabel(Number(item.percentual))}</b></div>)}</div><small className="rateios-validity">Desde {periodLabel(rule.vigenteDesde)}{rule.vigenteAte ? ` · até ${periodLabel(rule.vigenteAte)}` : " · sem data final"}</small></> : <p className="rateios-empty">Nenhuma regra. Esta participação não pode entrar em uma futura apuração até que você configure uma.</p>}</section>;
 }
 
-function Concentration({ partner, onRules }: { partner: RateioPartnerResult; onRules: () => void }) {
-  const sources = partner.sources.filter(source => source.amountCents !== 0).sort((a, b) => Math.abs(b.amountCents) - Math.abs(a.amountCents)).slice(0, 2);
-  const total = sources.reduce((sum, source) => sum + source.amountCents, 0);
-  return <div className="rr-concentration"><span>Concentração do resultado</span><strong>{rateioPercent(total, partner.totalCents)}</strong><p>{sources.length ? "vieram de " + sources.map(source => source.name).join(" e ") + "." : "Não há valores atribuídos neste recorte."}</p><button className="rr-text-button" type="button" onClick={onRules}>Consultar participações <ArrowRight aria-hidden="true" /></button></div>;
-}
+function FinanceRateiosApuration({ period, onPeriodChange, onTabChange }: { period: string; onPeriodChange: (period: string) => void; onTabChange: (tab: Tab) => void }) {
+  const [data, setData] = useState<ApurationResponse | null>(null);
+  const [history, setHistory] = useState<CloseVersion[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [showHistory, setShowHistory] = useState(false);
+  const [preparingCorrection, setPreparingCorrection] = useState(false);
+  const [correctionReason, setCorrectionReason] = useState("");
+  const [showLive, setShowLive] = useState(false);
+  const [partnerFocus, setPartnerFocus] = useState("");
 
-function PropertyView({ snapshot, selected, onSelect, onOpen }: { snapshot: RateioSnapshot; selected?: RateioProperty; onSelect: (id: string) => void; onOpen: (id: string) => void }) {
-  if (!selected) return <div className="rr-empty"><Building2 /><strong>Nenhum imóvel no recorte</strong></div>;
-  return <><div className="rr-section-heading"><div><h2>O patrimônio que gera resultado</h2><p>Explore cada imóvel e veja como o resultado foi dividido.</p><small className="rr-swipe-hint">Deslize para escolher outro imóvel</small></div><span className="rr-tag">{snapshot.properties.length} imóveis</span></div><div className="rr-property-workspace"><div className="rr-property-grid">{snapshot.properties.map(property => <button key={property.id} type="button" className={"rr-property-tile " + (property.id === selected.id ? "is-selected" : "")} aria-pressed={property.id === selected.id} onClick={() => onSelect(property.id)}><span className="rr-property-cover"><Cover property={property} /><small>{property.specificRule ? "Divisão específica" : "Regra geral"}</small>{property.id === selected.id && <i><Check aria-hidden="true" /></i>}</span><span className="rr-property-data"><strong>{property.name}</strong><small>{property.city}</small><span>Resultado líquido</span><b>{rateioMoney(property.netCents, true)}</b><small>{property.shares.filter(share => share > 0).length} sócios · {rateioPercent(property.netCents, snapshot.netCents)} do total</small></span></button>)}</div><aside className="rr-property-inspector"><header><span>Imóvel em foco</span><h3>{selected.name}</h3><small>{selected.city}</small></header><div className="rr-property-total"><small>Resultado líquido do período</small><strong>{rateioMoney(selected.netCents)}</strong><div className="rr-inout"><span>Receitas<b>{rateioMoney(selected.incomeCents, true)}</b></span><span>Despesas<b>{rateioMoney(selected.expenseCents, true)}</b></span></div></div><div className="rr-property-split"><h4>Como o resultado foi dividido</h4><div className="rr-stacked" aria-hidden="true">{selected.shares.map((share, index) => share > 0 && <i key={index} style={{ flexGrow: share, background: "var(--rr-series-" + (index + 1) + ")" }} />)}</div>{snapshot.partners.map((partner, index) => selected.shares[index] > 0 && <ParticipationRow key={partner.id} partner={partner} amount={selected.allocations[index]} participation={selected.shares[index]} index={index} />)}</div><p className="rr-property-rule"><SlidersHorizontal aria-hidden="true" /><span>{selected.specificRule ? "Regra específica deste imóvel" : "Regra geral aplicada"}<small>Percentuais considerados na demonstração.</small></span></p><button type="button" className="primary-button rr-inspector-action" onClick={() => onOpen(selected.id)}><FileText aria-hidden="true" />Ver demonstrativo do imóvel <ArrowRight aria-hidden="true" /></button></aside></div></>;
-}
-
-function ParticipationRow({ partner, amount, participation, index }: { partner: RateioPartner; amount: number; participation: number; index: number }) {
-  return <div className="rr-participation-row"><Avatar partner={partner} series={index} /><span><strong>{partner.name}</strong><small>{rateioParticipation(participation)} de participação</small></span><b>{rateioMoney(amount, true)}</b></div>;
-}
-
-function DistributionView({ snapshot, selected, onSelect, onRules }: { snapshot: RateioSnapshot; selected?: RateioProperty; onSelect: (id: string) => void; onRules: () => void }) {
-  if (!selected) return <div className="rr-empty"><Network /><strong>Nenhuma distribuição neste recorte</strong></div>;
-  const sourceY = snapshot.properties.map((_, index) => (index + 0.5) * 380 / snapshot.properties.length);
-  const targetY = snapshot.partners.map((_, index) => (index + 0.5) * 380 / snapshot.partners.length);
-  const unit = 50 / Math.max(1, ...snapshot.properties.map(property => Math.abs(property.netCents)), ...snapshot.partners.map(partner => Math.abs(partner.totalCents)));
-  const sourceOffset = snapshot.properties.map(property => -Math.abs(property.netCents) * unit / 2);
-  const targetOffset = snapshot.partners.map(partner => -Math.abs(partner.totalCents) * unit / 2);
-  const connections: Array<{ key: string; sourceId: string; index: number; y1: number; y2: number; width: number; amount: number; participation: number }> = [];
-  snapshot.properties.forEach((property, source) => snapshot.partners.forEach((partner, index) => {
-    const amount = property.allocations[index], width = Math.abs(amount) * unit;
-    const y1 = sourceY[source] + sourceOffset[source] + width / 2, y2 = targetY[index] + targetOffset[index] + width / 2;
-    sourceOffset[source] += width; targetOffset[index] += width;
-    if (amount) connections.push({ key: property.id + "-" + partner.id, sourceId: property.id, index, y1, y2, width, amount, participation: property.shares[index] });
-  }));
-  connections.sort((a, b) => Number(a.sourceId === selected.id) - Number(b.sourceId === selected.id));
-  return <><section className="rr-flow-panel"><header><div><h2>De cada imóvel para cada sócio</h2><p>Selecione uma origem para destacar percentuais e valores atribuídos.</p></div><span className="rr-tag">{selected.name} em foco</span></header><div className="rr-flow-labels"><span>Imóvel · resultado líquido</span><span>Participações consideradas</span><span>Sócio · total do período</span></div><div className="rr-flow-canvas"><svg viewBox="0 0 1080 380" preserveAspectRatio="none" role="img" aria-label={"Distribuição do resultado de " + selected.name + " entre os sócios"}>{connections.map(connection => <path key={connection.key} d={"M208," + connection.y1 + " C390," + connection.y1 + " 670," + connection.y2 + " 858," + connection.y2} fill="none" stroke={"var(--rr-series-" + (connection.index + 1) + ")"} strokeWidth={connection.width} opacity={connection.sourceId === selected.id ? 0.72 : 0.06} />)}{connections.filter(connection => connection.sourceId === selected.id).map(connection => <g key={connection.key}><rect x="443" y={(connection.y1 + connection.y2) / 2 - 13} width="175" height="27" rx="7" /><text x="530" y={(connection.y1 + connection.y2) / 2 + 5} textAnchor="middle" fill={"var(--rr-series-" + (connection.index + 1) + ")"}>{rateioParticipation(connection.participation)} · {rateioMoney(connection.amount, true)}</text></g>)}</svg><div className="rr-flow-sources">{snapshot.properties.map(property => <button type="button" key={property.id} onClick={() => onSelect(property.id)} aria-pressed={property.id === selected.id} className={"rr-flow-node " + (property.id === selected.id ? "is-selected" : "")}><span className="rr-flow-cover"><Cover property={property} /></span><span><strong>{property.name}</strong><b>{rateioMoney(property.netCents, true)}</b><small>{property.specificRule ? "Regra específica" : "Regra geral"}</small></span></button>)}</div><div className="rr-flow-targets">{snapshot.partners.map((partner, index) => <div className="rr-flow-node" key={partner.id}><Avatar partner={partner} series={index} /><span><strong>{partner.name}</strong><b>{rateioMoney(partner.totalCents, true)}</b><small>Deste imóvel: {rateioMoney(selected.allocations[index], true)}</small></span></div>)}</div></div><div className="rr-flow-mobile"><label className="rr-mobile-origin">Imóvel em foco<select aria-label="Imóvel em foco na distribuição" value={selected.id} onChange={event => onSelect(event.target.value)}>{snapshot.properties.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}</select></label><div className="rr-mobile-flow-total"><small>Resultado de {selected.name}</small><strong>{rateioMoney(selected.netCents)}</strong><span>Veja quanto foi atribuído a cada sócio.</span></div>{snapshot.partners.map((partner, index) => <ParticipationRow key={partner.id} partner={partner} amount={selected.allocations[index]} participation={selected.shares[index]} index={index} />)}</div><footer><Info aria-hidden="true" /><span>O destaque mostra a divisão do resultado de {selected.name}.</span><button type="button" className="rr-text-button" onClick={onRules}>Ver regras <ArrowRight aria-hidden="true" /></button></footer></section><details className="rr-matrix"><summary>Conferir participação por imóvel <ChevronDown aria-hidden="true" /></summary><div className="rr-table-scroll"><table><thead><tr><th>Imóvel</th>{snapshot.partners.map(partner => <th key={partner.id}>{partner.name}</th>)}<th>Total</th></tr></thead><tbody>{snapshot.properties.map(property => <tr key={property.id}><th>{property.name}</th>{property.allocations.map((amount, index) => <td key={index}>{rateioMoney(amount, true)}<small>{rateioParticipation(property.shares[index])}</small></td>)}<td>{rateioMoney(property.netCents, true)}</td></tr>)}</tbody></table></div></details></>;
-}
-
-function RateioDrawer({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
-  const panel = useRef<HTMLElement>(null);
   useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    window.requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>("button, input, select")?.focus());
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); onClose(); }
-      if (event.key !== "Tab") return;
-      const controls = Array.from(panel.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]") ?? []).filter(element => element.getClientRects().length);
-      const first = controls[0], last = controls.at(-1);
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-      if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-    };
-    document.addEventListener("keydown", handleKey);
-    return () => { document.removeEventListener("keydown", handleKey); document.body.style.overflow = originalOverflow; window.requestAnimationFrame(() => { if (opener?.isConnected) opener.focus(); }); };
-  }, [onClose]);
-  return <ModalPortal><div className="modal-layer rr-dialog-layer" role="dialog" aria-modal="true" aria-labelledby="rr-dialog-title"><button className="drawer-backdrop" type="button" onClick={onClose} aria-label="Fechar painel de rateios" /><aside className="rr-drawer" ref={panel}><header><div><span>Rateios · demonstração</span><h2 id="rr-dialog-title">{title}</h2></div><button type="button" className="close-button" onClick={onClose} aria-label="Fechar painel"><X aria-hidden="true" /></button></header><div className="rr-drawer-body">{children}</div></aside></div></ModalPortal>;
-}
+    const controller = new AbortController();
+    setLoading(true); setError("");
+    apiClient.request<Apuration & { fechamentoAtual: CloseVersion | null }>(`/rateios/apuracao?competencia=${encodeURIComponent(period)}`, { signal: controller.signal })
+      .then(result => { setData(result); setPartnerFocus(current => current || result.socios[0]?.socioId || ""); })
+      .catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Não foi possível carregar a apuração."); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [period]);
 
-function RulePreview({ overrides, onApply }: { overrides: RateioRuleOverrides; onApply: (target: string, shares: number[]) => void }) {
-  const [target, setTarget] = useState("general");
-  const [values, setValues] = useState(() => (overrides.general ?? RATEIO_GENERAL_SHARES).map(value => String(value / 100)));
-  const parsed = values.map(rateioPercentageInput);
-  const shares = parsed.map(value => value ?? 0);
-  const valid = parsed.every(value => value !== null) && validRateioShares(shares);
-  const total = shares.reduce((sum, value) => sum + value, 0);
-  return <form onSubmit={event => { event.preventDefault(); if (valid) onApply(target, shares); }}><p className="rr-drawer-intro">Simule os percentuais e veja como mudam os resultados da demonstração.</p><label className="rr-rule-scope">Aplicação da regra<select value={target} onChange={event => { const next = event.target.value; setTarget(next); setValues((next === "general" ? overrides.general ?? RATEIO_GENERAL_SHARES : getRateioShares(next, overrides)).map(value => String(value / 100))); }}><option value="general">Regra geral</option>{RATEIO_DEMO_PROPERTIES.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}</select></label><p className="rr-rule-hint">{target === "general" ? "Aplicada aos imóveis que não têm uma divisão específica." : "Esta divisão substitui a regra geral no imóvel selecionado."}</p><div className="rr-rule-partners">{RATEIO_DEMO_PARTNERS.map((partner, index) => <label key={partner.id}><Avatar partner={partner} /><span>{partner.name}</span><span className="rr-rule-percent"><input aria-label={"Participação de " + partner.name} inputMode="decimal" value={values[index]} onChange={event => setValues(current => current.map((value, position) => position === index ? event.target.value : value))} aria-invalid={parsed[index] === null} /><span>%</span></span></label>)}</div><div className={"rr-rule-total " + (valid ? "is-valid" : "is-invalid")} aria-live="polite"><span>Total distribuído</span><strong>{rateioParticipation(total)}</strong><small>{valid ? "Percentuais fecham em 100%." : "Informe percentuais válidos que somem 100%."}</small></div><p className="rr-rule-demo"><Info aria-hidden="true" />Esta simulação fica apenas na visualização atual. As regras operacionais ainda não são gravadas no sistema.</p><button type="submit" className="primary-button rr-rule-apply" disabled={!valid}><Check aria-hidden="true" />Aplicar à demonstração</button></form>;
-}
+  const close = data?.fechamentoAtual ?? null;
+  const displayed: Apuration | null = close && !showLive && !preparingCorrection ? close.demonstrativo : data;
+  const formattedPeriod = periodLabel(period);
+  const currency = (centsValue: number) => money(centsValue / 100);
+  const loadHistory = async () => {
+    setShowHistory(value => !value);
+    if (!showHistory) {
+      try { setHistory(await apiClient.request<CloseVersion[]>(`/rateios/fechamentos/${encodeURIComponent(period)}`)); }
+      catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível consultar o histórico."); }
+    }
+  };
+  const refreshData = async () => {
+    const result = await apiClient.request<Apuration & { fechamentoAtual: CloseVersion | null }>(`/rateios/apuracao?competencia=${encodeURIComponent(period)}`);
+    setData(result); setShowLive(false); setPreparingCorrection(false); setCorrectionReason("");
+    return result;
+  };
+  const saveClose = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!displayed || displayed.pendencias.length || (close && correctionReason.trim().length < 8)) return;
+    setSaving(true); setError(""); setNotice("");
+    try {
+      await apiClient.request<CloseVersion>("/rateios/fechamentos", { method: "POST", body: JSON.stringify({ competencia: period, motivo: close ? correctionReason.trim() : null }) });
+      await refreshData();
+      setNotice(close ? "Nova versão do fechamento registrada. A versão anterior permanece no histórico." : "Competência fechada. O demonstrativo desta versão ficou preservado no histórico.");
+      if (showHistory) setHistory(await apiClient.request<CloseVersion[]>(`/rateios/fechamentos/${encodeURIComponent(period)}`));
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Não foi possível registrar o fechamento."); }
+    finally { setSaving(false); }
+  };
+  const exportPartner = (partner: ApurationPartner) => {
+    const cell = (value: string | number) => `"${String(value).replaceAll('"', '""').replace(/^[=+@-]/, "'$&")}"`;
+    const lines = [
+      ["JCK/Checky · Demonstrativo interno", formattedPeriod],
+      ["Sócio", partner.socioNome],
+      ["Imóvel / unidade", "Percentual", "Valor distribuído"],
+      ...partner.itens.map(item => [item.alvoNome, percentLabel(item.percentualCentesimos / 100), currency(item.valorCents)]),
+      ["Total", "", currency(partner.totalCents)],
+    ].map(row => row.map(cell).join(";"));
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([`\uFEFF${lines.join("\r\n")}`], { type: "text/csv;charset=utf-8" }));
+    link.download = `demonstrativo-${partner.socioNome.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${period}.csv`;
+    link.click(); URL.revokeObjectURL(link.href);
+  };
 
-function Statement({ dialog, snapshot, allProperties }: { dialog: Exclude<Dialog, { kind: "rules" }>; snapshot: RateioSnapshot; allProperties: RateioSnapshot }) {
-  const property = dialog.kind === "property" ? allProperties.properties.find(item => item.id === dialog.id) : undefined;
-  const partner = dialog.kind === "partner" ? snapshot.partners.find(item => item.id === dialog.id) : undefined;
-  const title = property?.name ?? partner?.name ?? snapshot.period.label;
-  const total = property?.netCents ?? partner?.totalCents ?? snapshot.netCents;
-  return <><p className="rr-drawer-period">{snapshot.period.label} · dados de demonstração</p><h3 className="rr-statement-name">{title}</h3><div className="rr-statement-total"><small>Resultado atribuído</small><strong>{rateioMoney(total)}</strong></div>{property ? <><div className="rr-inout"><span>Receitas<b>{rateioMoney(property.incomeCents)}</b></span><span>Despesas<b>{rateioMoney(property.expenseCents)}</b></span></div>{RATEIO_DEMO_PARTNERS.map((item, index) => <ParticipationRow key={item.id} partner={item} amount={property.allocations[index]} participation={property.shares[index]} index={index} />)}</> : partner ? <div className="rr-statement-sources">{partner.sources.map(source => <div key={source.id}><span className="rr-statement-cover"><Cover property={source} /></span><span><strong>{source.name}</strong><small>{rateioParticipation(source.participation)} de participação</small></span><b>{rateioMoney(source.amountCents)}</b></div>)}</div> : <><div className="rr-inout"><span>Receitas<b>{rateioMoney(snapshot.incomeCents)}</b></span><span>Despesas<b>{rateioMoney(snapshot.expenseCents)}</b></span></div>{snapshot.partners.map((item, index) => <ParticipationRow key={item.id} partner={item} amount={item.totalCents} participation={snapshot.netCents ? Math.round(item.totalCents / snapshot.netCents * 10000) : 0} index={index} />)}</>}<p className="rr-rule-demo"><Info aria-hidden="true" />Resultado atribuído representa a participação no exemplo. Não é um pagamento realizado ao sócio.</p></>;
+  return <div className="rateios-page rateios-apuration-page">
+    <header className="page-heading rateios-heading rateios-apuration-heading">
+      <div><p className="eyebrow">Financeiro · Patrimônio</p><h1>Rateios</h1><p>Confira o resultado realizado, distribuições e fechamentos mensais.</p></div>
+      <div className="rateios-apuration-actions"><label className="rateios-period"><CalendarDays aria-hidden="true" /><span>Competência</span><input aria-label="Competência da apuração" type="month" value={period} onChange={event => { if (event.target.value) { onPeriodChange(event.target.value); setPreparingCorrection(false); setShowHistory(false); setNotice(""); } }} /></label><button className="secondary-button" type="button" onClick={() => void refreshData()} disabled={loading}><RefreshCw aria-hidden="true" />Atualizar</button></div>
+    </header>
+    <nav className="rateios-tabs rateios-apuration-tabs" aria-label="Seções de rateios"><button type="button" className="is-active" aria-current="page">Apuração mensal</button><button type="button" onClick={() => onTabChange("regras")}>Participação dos sócios</button><button type="button" onClick={() => onTabChange("despesas")}>Despesas por unidade</button></nav>
+    {(error || notice) && <div className={`rateios-feedback ${error ? "is-error" : "is-success"}`} role={error ? "alert" : "status"}>{error ? <AlertTriangle aria-hidden="true" /> : <Check aria-hidden="true" />}<span>{error || notice}</span><button type="button" onClick={() => { setError(""); setNotice(""); }} aria-label="Fechar aviso">×</button></div>}
+    {loading || !displayed ? <div className="rateios-apuration-empty">{loading ? "Calculando os movimentos realizados…" : "Não foi possível exibir a apuração."}</div> : <>
+      <section className="rateios-close-banner" data-state={close ? "closed" : "open"}><span className="rateios-close-mark">{close ? <Check aria-hidden="true" /> : <Clock3 aria-hidden="true" />}</span><div><small>{preparingCorrection ? "NOVA VERSÃO EM PREPARAÇÃO" : close ? `FECHAMENTO V${close.versao}` : "COMPETÊNCIA EM ABERTO"}</small><strong>{preparingCorrection ? "Confira os registros atuais antes de corrigir" : close ? `Fechado em ${new Intl.DateTimeFormat("pt-BR").format(new Date(`${close.fechadoEm.slice(0, 10)}T12:00:00`))}` : `Apuração de ${formattedPeriod}`}</strong><span>{close ? "O demonstrativo fechado permanece preservado no histórico; alterações exigem uma nova versão." : "Somente recebimentos e pagamentos efetivos deste mês compõem o resultado."}</span></div><button type="button" className="rateios-history-button" onClick={() => void loadHistory()}><History aria-hidden="true" />Histórico</button></section>
+      <section className="rateios-apuration-summary" aria-label="Resumo financeiro do período"><article><span>Recebido no mês</span><strong>{currency(displayed.totalReceitasCents)}</strong><small>Data de crédito ou de recebimento</small></article><article><span>Pago no mês</span><strong>{currency(displayed.totalDespesasCents)}</strong><small>Pagamentos efetivos, inclusive parciais</small></article><article className={displayed.resultadoCents < 0 ? "is-negative" : "is-positive"}><span>Resultado líquido</span><strong>{currency(displayed.resultadoCents)}</strong><small>Receitas menos despesas realizadas</small></article><article><span>Distribuído aos sócios</span><strong>{currency(displayed.socios.reduce((sum, partner) => sum + partner.totalCents, 0))}</strong><small>Após compensar saldos negativos anteriores</small></article></section>
+      {(displayed.pendencias.length > 0 || displayed.avisos.length > 0) && <section className={`rateios-apuration-alerts ${displayed.pendencias.length ? "has-blockers" : ""}`}><div><AlertTriangle aria-hidden="true" /><div><strong>{displayed.pendencias.length ? `${displayed.pendencias.length} pendência${displayed.pendencias.length === 1 ? "" : "s"} bloqueia${displayed.pendencias.length === 1 ? "" : "m"} o fechamento` : "Confira estes avisos antes de fechar"}</strong>{[...displayed.pendencias, ...displayed.avisos].map((item, index) => <span key={`${index}-${item}`}>{item}</span>)}</div></div>{displayed.pendencias.length > 0 && <button type="button" onClick={() => onTabChange("regras")}>Revisar regras</button>}</section>}
+      <div className="rateios-apuration-grid">
+        <section className="rateios-partner-statements"><header><div><span className="rateios-overline">PRESTAÇÃO DE CONTAS</span><h2>Demonstrativos por sócio</h2><p>Valores do período calculados pelas regras vigentes em cada imóvel ou unidade.</p></div><button className="secondary-button rateios-print-button" type="button" onClick={() => window.print()}><Printer aria-hidden="true" />Imprimir</button></header>
+          {displayed.socios.length ? displayed.socios.map(partner => <article className={`rateios-partner-statement ${partnerFocus === partner.socioId ? "is-focused" : ""}`} key={partner.socioId} onClick={() => setPartnerFocus(partner.socioId)}><div className="rateios-statement-heading"><span className="rateios-partner-avatar"><UsersRound aria-hidden="true" /></span><div><strong>{partner.socioNome}</strong><small>{partner.itens.length} participação{partner.itens.length === 1 ? "" : "ões"} no demonstrativo</small></div><b>{currency(partner.totalCents)}</b><button type="button" className="rateios-statement-download" aria-label={`Baixar demonstrativo de ${partner.socioNome}`} onClick={event => { event.stopPropagation(); exportPartner(partner); }}><Download aria-hidden="true" /></button></div>
+            {partner.itens.map((item, index) => <div className="rateios-statement-line" key={`${item.alvoKey}-${index}`}><span>{item.alvoNome}<small>{percentLabel(item.percentualCentesimos / 100)} de participação</small></span><strong>{currency(item.valorCents)}</strong></div>)}
+          </article>) : <div className="rateios-apuration-empty"><FileText aria-hidden="true" /><strong>Sem distribuições neste mês</strong><span>Quando houver resultado distribuível e regras completas, os demonstrativos aparecerão aqui.</span></div>}
+        </section>
+        <section className="rateios-target-results"><header><div><span className="rateios-overline">RESULTADO POR ATIVO</span><h2>Imóveis e unidades</h2><p>Receitas e despesas seguem a data em que o dinheiro entrou ou saiu.</p></div></header>
+          {displayed.alvos.length ? displayed.alvos.map(target => <article className="rateios-target-card" key={target.key}><div className="rateios-target-title"><span className="rateios-building-icon">{target.tipo === "unidade" ? <Layers3 aria-hidden="true" /> : <Building2 aria-hidden="true" />}</span><div><strong>{target.unidadeNome ? `${target.imovelNome} · ${target.unidadeNome}` : target.imovelNome}</strong><small>{target.regraCompleta ? "Regra completa" : "Regra pendente"}</small></div><b className={target.resultadoCents < 0 ? "is-negative" : ""}>{currency(target.resultadoCents)}</b></div><div className="rateios-target-metrics"><span>Recebido <b>{currency(target.receitasCents)}</b></span><span>Pago <b>{currency(target.despesasCents)}</b></span><span>Saldo anterior <b>{currency(target.saldoAnteriorCents)}</b></span><span>Disponível para rateio <b>{currency(Math.max(0, target.resultadoDisponivelCents))}</b></span></div>{target.regraDistribuicoes.length > 0 && <div className="rateios-target-partners">{target.regraDistribuicoes.map(share => <span key={share.socioId}>{share.socioNome}<b>{currency(share.valorCents)}</b></span>)}</div>}{target.movimentos.length > 0 && <details className="rateios-movements"><summary>{target.movimentos.length} movimento{target.movimentos.length === 1 ? "" : "s"} realizados</summary>{target.movimentos.map((movement, index) => <div key={`${movement.referencia}-${index}`}><span><i data-kind={movement.tipo} />{movement.descricao}<small>{movement.referencia} · {new Intl.DateTimeFormat("pt-BR").format(new Date(`${movement.data}T12:00:00`))}</small></span><b>{currency(movement.valorCents)}</b></div>)}</details>}</article>) : <div className="rateios-apuration-empty">Nenhum recebimento ou pagamento efetivo nesta competência.</div>}
+        </section>
+      </div>
+      <footer className="rateios-apuration-footer"><span>Demonstrativos para uso interno. Exportar gera um arquivo CSV com os valores apurados.</span>{close && !preparingCorrection ? <button type="button" className="secondary-button" onClick={() => { setPreparingCorrection(true); setShowLive(true); setCorrectionReason(""); }}><RefreshCw aria-hidden="true" />Preparar correção</button> : <form onSubmit={event => void saveClose(event)}>{close && <label className="rateios-correction-reason">Motivo da correção<textarea value={correctionReason} onChange={event => setCorrectionReason(event.target.value)} minLength={8} maxLength={1000} placeholder="Descreva o ajuste feito nos registros e por que o fechamento será atualizado." required /></label>}<button type="submit" className="primary-button" disabled={saving || displayed.pendencias.length > 0 || Boolean(close && correctionReason.trim().length < 8)}><Check aria-hidden="true" />{saving ? "Salvando…" : close ? "Registrar nova versão" : "Fechar competência"}</button>{preparingCorrection && <button type="button" className="secondary-button" onClick={() => { setPreparingCorrection(false); setShowLive(false); setCorrectionReason(""); }}>Cancelar</button>}</form>}</footer>
+      {showHistory && <section className="rateios-close-history"><header><div><span className="rateios-overline">TRILHA DE FECHAMENTO</span><h2>Histórico de {formattedPeriod}</h2></div><button type="button" className="secondary-button" onClick={() => setShowHistory(false)}>Fechar</button></header>{history.length ? history.map(row => <article key={row.id}><span>Versão {row.versao}</span><strong>{currency(row.resultadoCents)}</strong><small>{new Intl.DateTimeFormat("pt-BR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(row.fechadoEm))}</small><p>{row.motivo ?? "Fechamento inicial"}</p></article>) : <p>Nenhum fechamento registrado para esta competência.</p>}</section>}
+    </>}
+  </div>;
 }

@@ -355,11 +355,13 @@ A proposta prevê duas fases contratuais, cada uma terminando em entrega validad
 - Adaptar gestão de usuários, perfis definidos e grants por módulo/ação; validar restrição de valores e demonstrativos.
 - Não ampliar permissões implicitamente para usuários existentes; definir migração/atribuição de perfis antes da ativação.
 
-**Etapa 7. WhatsApp**
+**Etapa 7. Avisos e resumos internos por e-mail (substitui WhatsApp)**
 
-- Integrar API oficial após número, conta verificada, consentimento e modelos aprovados.
-- Configurar antecedências, tipos de aviso, registro de envios e consulta de entrega.
-- Validar conteúdo/modelos e tratamento de falha com o escritório e Meta.
+- Enviar um resumo diário aos usuários internos ativos com permissão para os módulos incluídos; o Master pode definir o endereço de destino da conta administradora. E-mails cadastrados para locatários são bloqueados.
+- Permitir configurar horário e fuso, além de selecionar: cobranças que vencem em até sete dias, cobranças vencidas, novas cobranças em aberto, recebimentos/estornos do dia anterior, contas a pagar com vencimento em até sete dias ou em atraso e contratos ativos cujo prazo termina em até 30 dias ou já foi ultrapassado em até 30 dias.
+- Usar Gmail API/OAuth com credenciais protegidas no servidor e agendamento assíncrono. Gerar HTML e texto, com dados completos e link de acesso à plataforma.
+- Registrar endereço, estado, identificador do Gmail, tentativas e erro resumido. Evitar duplicidade por usuário/data e permitir até duas novas tentativas após falha, com intervalo de dez minutos.
+- Enviar somente quando houver conteúdo relevante e nunca enviar avisos a locatários. Validar destinatários, conteúdo, permissões, fuso e falhas antes da publicação.
 
 **Etapa 8. Conciliação por arquivo**
 

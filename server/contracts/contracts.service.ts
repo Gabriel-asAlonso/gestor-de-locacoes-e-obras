@@ -4,6 +4,7 @@ import { nextCode } from '../common/codes.ts';
 import { rethrowConflict } from '../common/database-errors.ts';
 import { BusinessRuleError, NotFoundError } from '../common/errors.ts';
 import { withRead, withTransaction, type ReadDb, type WriteContext } from '../database/connection.ts';
+import { cents } from '../charges/derive.ts';
 import type { ContractCreateDto, ContractListQuery, ContractPatchDto } from './dto.ts';
 
 const selection = {
@@ -21,17 +22,20 @@ const selection = {
 };
 
 type ContractRow = Record<string, unknown> & { id: string };
+type ContractImportDto = Omit<ContractCreateDto, 'alugueisPorUnidade'> & {
+  alugueisPorUnidade: Array<{ unidadeId: string; aluguelMensal: string | null }>;
+};
 
 async function attachComposition(db: ReadDb, rows: ContractRow[]) {
   if (!rows.length) return rows;
   const ids = rows.map((row) => row.id);
-  const unitRows = await db.select({ contratoId: contrato_unidades.contrato_id, unidadeId: unidades.id, unidadeNome: unidades.nome })
+  const unitRows = await db.select({ contratoId: contrato_unidades.contrato_id, unidadeId: unidades.id, unidadeNome: unidades.nome, aluguelMensal: contrato_unidades.aluguel_mensal })
     .from(contrato_unidades).innerJoin(unidades, eq(unidades.id, contrato_unidades.unidade_id)).where(inArray(contrato_unidades.contrato_id, ids));
   const encargoRows = await db.select({ contratoId: contrato_encargos.contrato_id, ordem: contrato_encargos.ordem, nome: contrato_encargos.nome, natureza: contrato_encargos.natureza, valorBase: contrato_encargos.valor_base })
     .from(contrato_encargos).where(inArray(contrato_encargos.contrato_id, ids)).orderBy(contrato_encargos.ordem);
   return rows.map((row) => ({
     ...row,
-    unidades: unitRows.filter((item) => item.contratoId === row.id).map((item) => ({ id: item.unidadeId, nome: item.unidadeNome })),
+    unidades: unitRows.filter((item) => item.contratoId === row.id).map((item) => ({ id: item.unidadeId, nome: item.unidadeNome, aluguelMensal: item.aluguelMensal })),
     encargos: encargoRows.filter((item) => item.contratoId === row.id).map((item) => ({ nome: item.nome, natureza: item.natureza, valorBase: item.valorBase })),
   }));
 }
@@ -72,7 +76,7 @@ export async function findContract(id: string) {
   });
 }
 
-export async function createContract(input: ContractCreateDto, context: WriteContext) {
+async function persistContract(input: ContractImportDto, context: WriteContext) {
   // Validate relations before writing so the client gets clear 404/422 instead of a constraint error.
   const [property] = await withRead((db) => db.select({ id: imoveis.id }).from(imoveis).where(and(eq(imoveis.id, input.imovelId), eq(imoveis.ativo, true))).limit(1));
   if (!property) throw new NotFoundError('Imóvel não encontrado ou inativo.');
@@ -100,8 +104,8 @@ export async function createContract(input: ContractCreateDto, context: WriteCon
       const contractId = row!.id;
       // Units and charges are only mutable while the contract is a draft (DB trigger enforces this),
       // so the composition is written first and the contract is then activated (rascunho → ativo).
-      for (const unidadeId of input.unidadeIds) {
-        await db.insert(contrato_unidades).values({ contrato_id: contractId, unidade_id: unidadeId, created_by: audit.created_by });
+      for (const allocation of input.alugueisPorUnidade) {
+        await db.insert(contrato_unidades).values({ contrato_id: contractId, unidade_id: allocation.unidadeId, aluguel_mensal: allocation.aluguelMensal, created_by: audit.created_by });
       }
       let ordem = 0;
       for (const encargo of input.encargos) {
@@ -119,6 +123,28 @@ export async function createContract(input: ContractCreateDto, context: WriteCon
   } catch (error) { rethrowConflict(error, 'Conflito ao criar o contrato (código ou composição duplicada).'); }
 }
 
+export async function createContract(input: ContractCreateDto, context: WriteContext) {
+  return persistContract(input, context);
+}
+
+/** Imports may preserve a legacy contract whose rental amount was never provided. Such rows stay visible as incomplete. */
+export async function createImportedContract(input: ContractImportDto, context: WriteContext) {
+  const unitIds = new Set(input.unidadeIds);
+  if (input.alugueisPorUnidade.length !== unitIds.size || input.alugueisPorUnidade.some((item) => !unitIds.has(item.unidadeId)) ||
+    new Set(input.alugueisPorUnidade.map((item) => item.unidadeId)).size !== input.alugueisPorUnidade.length) {
+    throw new BusinessRuleError('A importação deve informar uma composição para cada unidade vinculada ao contrato.');
+  }
+  const rents = input.alugueisPorUnidade.map((item) => item.aluguelMensal);
+  if (rents.some((rent) => rent === null)) {
+    if (rents.some((rent) => rent !== null) || cents(input.aluguelMensal) !== 0) {
+      throw new BusinessRuleError('Aluguéis por unidade ausentes só podem ser importados quando o aluguel total também estiver ausente.');
+    }
+  } else if (rents.some((rent) => cents(rent!) <= 0) || rents.reduce((sum, rent) => sum + cents(rent!), 0) !== cents(input.aluguelMensal)) {
+    throw new BusinessRuleError('A soma dos aluguéis importados por unidade deve ser igual ao aluguel total do contrato.');
+  }
+  return persistContract(input, context);
+}
+
 const TERM_COLUMNS: Array<[keyof ContractPatchDto, keyof typeof contratos.$inferInsert]> = [
   ['inicio', 'inicio'], ['terminoPrevisto', 'termino_previsto'], ['aluguelMensal', 'aluguel_mensal'], ['diaVencimento', 'dia_vencimento'],
   ['indiceReajuste', 'indice_reajuste'], ['mesReajuste', 'mes_reajuste'], ['formaPagamentoPrevista', 'forma_pagamento_prevista'],
@@ -129,17 +155,38 @@ const TERM_COLUMNS: Array<[keyof ContractPatchDto, keyof typeof contratos.$infer
 ];
 
 /**
- * Corrects the terms of a contract (dates, values, adjustment, guarantee, document). Parties, units and
- * composition stay immutable once issued. Issued charges keep their own values; the only constraint is
+ * Corrects the terms of a contract (dates, values, adjustment, guarantee, document). Parties, unit links and
+ * composition stay immutable once issued; the current rental value can be revised per linked unit. Issued charges keep their own values; the only constraint is
  * that the new period still covers every charged competence.
  */
 export async function updateContract(id: string, input: ContractPatchDto, context: WriteContext) {
-  const [current] = await withRead((db) => db.select({ estado: contratos.estado, inicio: contratos.inicio, termino: contratos.termino_previsto }).from(contratos).where(eq(contratos.id, id)).limit(1));
+  const current = await withRead(async (db) => {
+    const [contract] = await db.select({ estado: contratos.estado, inicio: contratos.inicio, termino: contratos.termino_previsto, aluguelMensal: contratos.aluguel_mensal }).from(contratos).where(eq(contratos.id, id)).limit(1);
+    if (!contract) return null;
+    const units = await db.select({ unidadeId: contrato_unidades.unidade_id, aluguelMensal: contrato_unidades.aluguel_mensal }).from(contrato_unidades).where(eq(contrato_unidades.contrato_id, id));
+    return { ...contract, units };
+  });
   if (!current) throw new NotFoundError('Contrato não encontrado.');
   if (current.estado !== 'ativo' && current.estado !== 'rascunho') throw new BusinessRuleError('Contrato encerrado ou cancelado não pode ser editado.');
   const inicio = input.inicio ?? current.inicio;
   const termino = input.terminoPrevisto ?? current.termino;
   if (termino < inicio) throw new BusinessRuleError('O término deve ser posterior ao início.');
+  const allocations = input.alugueisPorUnidade ?? (input.aluguelMensal !== undefined && current.units.length === 1
+    ? [{ unidadeId: current.units[0]!.unidadeId, aluguelMensal: input.aluguelMensal }]
+    : undefined);
+  if (input.aluguelMensal !== undefined && current.units.length > 1 && !allocations) {
+    throw new BusinessRuleError('Informe o aluguel atualizado de cada unidade para manter a soma do contrato.');
+  }
+  if (allocations) {
+    const currentIds = new Set(current.units.map((unit) => unit.unidadeId));
+    if (allocations.length !== currentIds.size || new Set(allocations.map((item) => item.unidadeId)).size !== allocations.length || allocations.some((item) => !currentIds.has(item.unidadeId))) {
+      throw new BusinessRuleError('A divisão deve conter exatamente as unidades já vinculadas ao contrato.');
+    }
+    const allocationTotal = allocations.reduce((sum, item) => sum + cents(item.aluguelMensal), 0);
+    if (allocations.some((item) => cents(item.aluguelMensal) <= 0) || allocationTotal !== cents(input.aluguelMensal ?? current.aluguelMensal)) {
+      throw new BusinessRuleError('A soma dos aluguéis por unidade deve ser igual ao aluguel total do contrato.');
+    }
+  }
   const charged = await withRead((db) => db.select({ competencia: cobrancas.competencia }).from(cobrancas).where(eq(cobrancas.contrato_id, id)).orderBy(asc(cobrancas.competencia)));
   if (charged.length) {
     // Competences are stored as the first day of the month, so compare at month precision.
@@ -153,6 +200,15 @@ export async function updateContract(id: string, input: ContractPatchDto, contex
     const values: Partial<typeof contratos.$inferInsert> = { updated_at: audit.updated_at, updated_by: audit.updated_by };
     for (const [source, target] of TERM_COLUMNS) if (input[source] !== undefined) (values as Record<string, unknown>)[target] = input[source];
     await db.update(contratos).set(values).where(eq(contratos.id, id));
+    if (allocations) {
+      for (const allocation of allocations) {
+        const oldValue = current.units.find(unit => unit.unidadeId === allocation.unidadeId)?.aluguelMensal;
+        if (oldValue == null || cents(oldValue) !== cents(allocation.aluguelMensal)) {
+          await db.update(contrato_unidades).set({ aluguel_mensal: allocation.aluguelMensal })
+            .where(and(eq(contrato_unidades.contrato_id, id), eq(contrato_unidades.unidade_id, allocation.unidadeId)));
+        }
+      }
+    }
   });
   return (await findContract(id))!;
 }

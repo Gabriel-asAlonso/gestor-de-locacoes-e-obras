@@ -21,6 +21,7 @@ const unitList = (await get(app, `/api/unidades?imovelId=${imovel.id}`, auth)).b
 
 const contractBody = {
   imovelId: imovel.id, locatarioId: tenant.id, unidadeIds: unitList.map((u) => u.id),
+  alugueisPorUnidade: [{ unidadeId: unit1.id, aluguelMensal: '1600.00' }, { unidadeId: unit2.id, aluguelMensal: '1600.00' }],
   inicio: '2026-02-01', terminoPrevisto: '2027-01-31', aluguelMensal: '3200.00', diaVencimento: 10,
   indiceReajuste: 'IPCA', mesReajuste: 2, formaPagamentoPrevista: 'boleto', formaPagamentoTexto: 'Débito automático',
   finalidade: 'Comercial', multaAtrasoPercentual: '2.00', jurosMensalPercentual: '1.00', garantiaTipo: 'Fiador', garantiaDetalhe: 'João',
@@ -55,7 +56,7 @@ test('contrato: cria (201) com unidades, encargos e campos preservados', async (
 });
 
 test('contrato: unidade de outro imóvel devolve 422', async () => {
-  const res = await post(app, '/api/contratos', { ...contractBody, unidadeIds: [unitOther.id] }, auth);
+  const res = await post(app, '/api/contratos', { ...contractBody, unidadeIds: [unitOther.id], alugueisPorUnidade: [{ unidadeId: unitOther.id, aluguelMensal: '3200.00' }] }, auth);
   assert.equal(res.status, 422);
   assert.equal(res.body.error.code, 'REGRA_NEGOCIO');
 });
@@ -80,6 +81,7 @@ test('contrato: edita condições (vigência, aluguel, garantia, multa, document
   const contract = (await post(app, '/api/contratos', { ...contractBody, garantiaTipo: null, garantiaDetalhe: null, multaAtrasoPercentual: null }, auth)).body;
   const res = await patch(app, `/api/contratos/${contract.id}`, {
     inicio: '2026-03-01', terminoPrevisto: '2029-02-28', aluguelMensal: '3500.50', diaVencimento: 5, garantiaTipo: 'Caução', garantiaDetalhe: '3 aluguéis',
+    alugueisPorUnidade: [{ unidadeId: unit1.id, aluguelMensal: '1750.25' }, { unidadeId: unit2.id, aluguelMensal: '1750.25' }],
     multaAtrasoPercentual: '10.00', nomeDocumento: 'contrato-assinado.pdf', mesReajuste: 3,
   }, auth);
   assert.equal(res.status, 200, JSON.stringify(res.body));
@@ -119,7 +121,8 @@ test('contrato: com cobrança emitida, a vigência precisa continuar cobrindo a 
   assert.match(late.body.error.message, /04\/2026/);
   const early = await patch(app, `/api/contratos/${contract.id}`, { terminoPrevisto: '2026-03-31' }, auth);
   assert.equal(early.status, 422);
-  const sameMonth = await patch(app, `/api/contratos/${contract.id}`, { inicio: '2026-04-15', aluguelMensal: '3300.00' }, auth);
+  const sameMonth = await patch(app, `/api/contratos/${contract.id}`, { inicio: '2026-04-15', aluguelMensal: '3300.00',
+    alugueisPorUnidade: [{ unidadeId: unit1.id, aluguelMensal: '1650.00' }, { unidadeId: unit2.id, aluguelMensal: '1650.00' }] }, auth);
   assert.equal(sameMonth.status, 200, JSON.stringify(sameMonth.body));
   const chargeAfter = await get(app, `/api/cobrancas/${charge.body.id}`, auth);
   assert.equal(chargeAfter.body.total, '3200.00', 'cobrança emitida mantém o próprio valor');

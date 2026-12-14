@@ -1,0 +1,9 @@
+[Unit]
+Description=Agenda do resumo financeiro diário por e-mail
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

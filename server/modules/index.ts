@@ -22,6 +22,7 @@ import { financeRoutes } from '../work-finance/finance.routes.ts';
 import { journalRoutes, pendingRoutes } from '../work-journal/journal.routes.ts';
 import { workContributionsRoutes, workPartnersRoutes } from '../work-partners/partners.routes.ts';
 import { migrationIssuesRoutes } from '../migration-issues/issues.routes.ts';
+import { rateiosRoutes } from '../rateios/rateios.routes.ts';
 import { mountBusinessModule, type BusinessOperation } from './business-routes.ts';
 
 export function registerModules(api: Hono<AppEnv>) {
@@ -50,5 +51,6 @@ export function registerModules(api: Hono<AppEnv>) {
   mountBusinessModule(api, '/obras/:obraId/aportes', workContributionsRoutes, operations);
   api.route('/documentos', documentsRoutes);
   api.route('/migracoes', migrationIssuesRoutes);
+  api.route('/rateios', rateiosRoutes);
   return operations;
 }

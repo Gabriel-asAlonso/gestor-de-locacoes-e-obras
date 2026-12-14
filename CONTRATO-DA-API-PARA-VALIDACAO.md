@@ -1,18 +1,18 @@
 # Contrato da API — Locações e Obras
 
-Data: 14/09/2026. Versão: proposta de contrato 1.1. Situação: D16 validada em 21/10/2026; demais decisões seguem conforme a seção 13.
+Data: 30/11/2026. Versão: contrato 1.3. Situação: Rateios (Fases 3–4) implementados conforme seção 4.29; demais decisões seguem conforme a seção 13.
 
 Referências: `MAPEAMENTO-FUNCIONAL-E-DADOS-MOCKADOS.md`, `MODELAGEM-BANCO-DE-DADOS-PARA-VALIDACAO.md` e `IMPLEMENTACAO-BANCO-DE-DADOS.md`.
 
 ## 1. Objetivo, escopo e limites
 
-Este documento define **o contrato da API** que substituirá os dados mockados do front-end, sem implementar nada. Não há controllers, services, repositories, endpoints, autenticação ou middlewares nesta etapa. O objetivo é planejar rotas, verbos, parâmetros, corpos, respostas, erros, permissões e operações de negócio, para que a implementação posterior seja organizada e a troca dos mocks seja segura.
+Este documento define **o contrato da API** que substitui os dados mockados do front-end e registra rotas, verbos, parâmetros, corpos, respostas, erros, permissões e operações de negócio. O contrato de Rateios (seção 4.29) corresponde às Fases 3–4: configuração, apuração por caixa realizado, demonstrativos internos e fechamento versionado.
 
 O contrato deriva das três fontes já validadas/documentadas:
 
 - **Mapeamento funcional:** telas, ações, filtros, fluxos e regras do produto. A interface que consumirá esta API é o front-end **React** em `app/` (`app/page.tsx` e componentes irmãos) — direção única do projeto. As três fontes de referência descrevem o mesmo domínio; a versão React pode expor alguns campos, filtros e diálogos a mais, a confirmar contra `app/` na implementação.
-- **Modelagem de dados:** 38 entidades (E01–E38), chaves, FKs, movimentos, históricos e as decisões D01–D20; D16 está resolvida por este contrato.
-- **Implementação do banco:** 37 entidades criadas em SQLite/Drizzle, precisão fixa (centavos), auditoria transacional, imutabilidade de movimentos e exclusão RESTRICT.
+- **Modelagem de dados:** entidades E01–E48; E35 continua condicionada. Chaves, FKs, movimentos, históricos e decisões D01–D20; D16 está resolvida por este contrato.
+- **Implementação do banco:** schema SQLite/Drizzle com 48 tabelas, precisão fixa (centavos), auditoria transacional, imutabilidade de movimentos e exclusão RESTRICT.
 
 ### 1.1 Legenda (mantida das etapas anteriores)
 
@@ -207,6 +207,7 @@ Enums são **códigos estáveis sem acento** no transporte; o rótulo em portugu
 | `/api/obras/:id/compromissos` | E35 | C? | R | U? | X? | — | **Só se D15** aprovar agenda |
 | `/api/documentos` | E36/E37 | C | R | — | — | disponibilizar, retirar, vincular, desvincular | D16 |
 | `/api/auditoria` | E38 | — | R | — | — | — | Append-only, só leitura |
+| `/api/rateios` | E43/E44/E45/E46 | C | R | U | — | salvar regra temporal, dividir despesa entre unidades | Fase 3; regras incompletas são rascunhos |
 
 ### 3.2 Consultas derivadas (sem CRUD, só leitura)
 
@@ -395,7 +396,7 @@ Endpoints:
 | `GET` | `/api/contratos` | Listar |
 | `GET` | `/api/contratos/:id` | Detalhar (com unidades + encargos embutidos) |
 | `POST` | `/api/contratos` | Criar (em `rascunho` por padrão; ativar é ação) |
-| `PATCH` | `/api/contratos/:id` | Editar **somente em rascunho** (S/D04) |
+| `PATCH` | `/api/contratos/:id` | Editar termos; unidades vinculadas permanecem imutáveis após emissão, mas o aluguel por unidade pode ser atualizado |
 | `POST` | `/api/contratos/:id/ativar` | rascunho → ativo (valida composição) |
 | `POST` | `/api/contratos/:id/encerrar` | ativo → encerrado (auditado) |
 | `POST` | `/api/contratos/:id/cancelar` | ativo/rascunho → cancelado (auditado) |
@@ -408,9 +409,10 @@ Corpo (criar):
 | `imovelId` | Obrigatório | UUID | FK; um imóvel por contrato |
 | `locatarioId` | Obrigatório | UUID | FK |
 | `unidadeIds` | Obrigatório | UUID[] | **IDs reais** de unidades (fim do texto livre); todas do mesmo imóvel → `422` senão |
+| `alugueisPorUnidade` | Obrigatório | `{ unidadeId, aluguelMensal }[]` | Um valor positivo por unidade; a soma deve ser igual a `aluguelMensal`. É a composição usada nas cobranças futuras. |
 | `inicio` | Obrigatório | date | — |
 | `terminoPrevisto` | Obrigatório | date | `>= inicio` senão `400`/`422` |
-| `aluguelMensal` | Obrigatório | decimal string | `>= 0` (exigir `> 0` é D05) |
+| `aluguelMensal` | Obrigatório | decimal string | Maior que zero; deve ser igual à soma de `alugueisPorUnidade`. |
 | `diaVencimento` | Obrigatório | int 1..31 | Default 10 |
 | `encargos` | Opcional | objeto[] | Regras de encargo (abaixo); default `Aluguel + Condomínio` só se o negócio confirmar |
 | `indiceReajuste` | Opcional | string(40) | `IPCA` default; texto, sem cálculo |
@@ -686,6 +688,22 @@ O estado `referenciado` permanece apenas para registros legados importados sem c
 
 **Somente leitura**, append-only. `GET /api/auditoria?entidade=&registroId=&atorId=&operacao=&dataInicio=&dataFim=`. Retorna eventos com `antes/depois` (só atributos alterados), ator/contexto, operação, motivo. **Nunca** expõe `senha_hash`/token/binário (já filtrado no banco). Sem `POST`/`PATCH`/`DELETE` pela API de usuário.
 
+### 4.29 Rateios e fechamento mensal — `/api/rateios` (E43–E48, Fases 3–4)
+
+As despesas continuam registradas uma única vez em `despesas`; `despesa_classificacoes` normaliza o imóvel/unidade e `despesa_rateio_unidades` guarda apenas a divisão manual de uma despesa comum do imóvel. A apuração usa recebimentos e pagamentos efetivos, incluindo parcelas parciais e estornos, pela data de crédito/recebimento ou pagamento. Multas, juros e reembolsos entram pelo valor que efetivamente movimentou o caixa. Contratos com mais de uma unidade exigem o aluguel por unidade; cada item de cobrança recebe uma composição imutável por unidade para preservar o histórico.
+
+| Verbo e rota | Permissão | Corpo/retorno e regra |
+| --- | --- | --- |
+| `GET /api/rateios/configuracoes` | `rateios:ler` | Imóveis/unidades ativos, sócios ativos e versões das regras com seus percentuais. |
+| `POST /api/rateios/regras` | `rateios:gerir` | `{ alvoTipo, imovelId, unidadeId, vigenteDesde, distribuicoes: [{ socioId, percentual }] }`; salva a versão para competência `AAAA-MM`. Aceita total abaixo de 100% como rascunho, bloqueia valores zerados/duplicados ou soma acima de 100%. Regra da unidade substitui a do imóvel; sem regra própria, herda a regra do imóvel. |
+| `GET /api/rateios/imoveis/:imovelId/despesas` | `rateios:ler` | Despesas operacionais classificadas diretamente no imóvel, com alocações atuais por unidade. |
+| `PUT /api/rateios/despesas/:despesaId/unidades` | `rateios:gerir` | `{ alocacoes: [{ unidadeId, valor }] }`; para despesa comum do imóvel, permite divisão com soma exatamente igual ao valor integral. Lista vazia remove a divisão e mantém o lançamento no imóvel. |
+| `GET /api/rateios/apuracao?competencia=AAAA-MM` | `rateios:ler` | Retorna o cálculo atual por imóvel/unidade, movimentos, avisos, pendências, distribuição por sócio e o último fechamento imutável da competência, se existir. |
+| `POST /api/rateios/fechamentos` | `rateios:gerir` | `{ competencia, motivo? }`; fecha a competência ou registra nova versão corretiva. Bloqueia fechamento com regra incompleta, recebimento sem composição necessária ou movimento sem classificação; correções exigem motivo de pelo menos 8 caracteres. |
+| `GET /api/rateios/fechamentos/:competencia` | `rateios:ler` | Lista versões imutáveis do fechamento, mais recentes primeiro, incluindo totais e demonstrativo preservado. |
+
+As regras usam vigência inicial inclusiva e final exclusiva; a última regra continua automaticamente nos próximos períodos até surgir uma nova versão. O resultado é calculado em centavos; saldos negativos são compensados em resultados positivos posteriores do mesmo imóvel/unidade, e o centavo residual usa maiores restos com desempate estável. Versões de fechamento preservam o cálculo e os demonstrativos daquele mês; uma correção acrescenta versão, nunca altera a anterior. A UI e estas rotas são de uso interno e exigem autenticação/permissão `rateios:ler` ou `rateios:gerir`; não enviam demonstrativos a locatários.
+
 ---
 
 ## 5. Operações específicas de negócio (consolidado)
@@ -824,6 +842,14 @@ Query dos financeiros: `dataInicio/dataFim`, `kind`.
 Query: `competencia` (obrig, `YYYY-MM`), `carteiraId?` (todas ou uma). Produz o mesmo artefato XLSX atual (planilhas por aluguel emitido, ordenado por carteira, imóvel, unidades, locatário, contrato). Resposta: `200` com `Content-Type` XLSX e `Content-Disposition: attachment; filename="relacao-alugueis-AAAA-MM.xlsx"`. Erros: `400` competência inválida; `404` carteira inexistente; `422` nenhuma cobrança elegível.
 
 **Base de inclusão é D20:** hoje inclui itens `Aluguel` de qualquer status, cruzando por nome. Com FKs, o cruzamento é por ID; a regra de inclusão (por emissão vs. por caixa; incluir canceladas/acordos/encargos) precisa ser definida antes de considerar o relatório final. Rateio de desconto/juros por natureza é D20 e **não** deve ser inventado por proporcionalidade automática.
+
+### Relatórios operacionais e exportações (Etapa 5)
+
+A página **Relatórios e exportações** usa consultas das APIs dos módulos e monta os arquivos no navegador, sem persistir cópias de relatórios. O usuário seleciona período e filtros aplicáveis a **Locações e contratos**, **Cobranças e recebimentos**, **Despesas e pagamentos**, **Obras e reparos** e **Fluxo de caixa**. Os arquivos PDF e Excel usam o mesmo recorte da prévia; o acesso a cada opção depende das permissões de leitura dos dados de origem.
+
+O relatório **Resultado por imóvel e unidade** consulta `GET /api/rateios/apuracao?competencia=AAAA-MM` (permissão `rateios:ler`) e permite filtrar competência, imóvel, sócio e completude da regra. Quando houver fechamento, usa o demonstrativo da última versão preservada; enquanto aberto, usa a apuração corrente. Mostra receitas recebidas, despesas pagas, resultado do mês, saldo negativo anterior, valor disponível, parcela por sócio e saldo negativo a carregar. Totais do imóvel/unidade são consolidados uma única vez, mesmo que a tabela tenha uma linha por sócio. Regras incompletas aparecem como pendência e não exibem parcela distribuída como valor válido.
+
+Os arquivos são gerados localmente no navegador e não são enviados a locatários ou a serviços externos. O download de resultado por imóvel permanece protegido também pela permissão exigida no endpoint da apuração.
 
 Padrão para futuros relatórios: `GET /api/relatorios/<nome>?<filtros>`, sempre por consulta, sem tabela de relatório.
 

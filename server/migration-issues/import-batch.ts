@@ -15,13 +15,13 @@ import { portfolioCreateSchema } from '../portfolios/dto.ts';
 import { propertyCreateSchema } from '../properties/dto.ts';
 import { unitCreateSchema } from '../units/dto.ts';
 import { tenantCreateSchema } from '../tenants/dto.ts';
-import { contractCreateSchema } from '../contracts/dto.ts';
+import { contractCreateBaseSchema, contractCreateSchema } from '../contracts/dto.ts';
 import { workCreateSchema } from '../works/dto.ts';
 import { createPortfolio } from '../portfolios/portfolios.service.ts';
 import { createProperty } from '../properties/properties.service.ts';
 import { createUnit } from '../units/units.service.ts';
 import { createTenant } from '../tenants/tenants.service.ts';
-import { createContract } from '../contracts/contracts.service.ts';
+import { createImportedContract } from '../contracts/contracts.service.ts';
 import { createProfessional } from '../professionals/professionals.service.ts';
 import { createWork, transitionState } from '../works/works.service.ts';
 import { issueImportSchema } from './dto.ts';
@@ -29,6 +29,8 @@ import { importIssues } from './issues.service.ts';
 
 const key = z.string().trim().min(1).max(60);
 const placeholder = '00000000-0000-4000-8000-000000000000';
+const placeholderUnitId = (index: number) => `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`;
+const contractRentImportSchema = z.array(z.object({ unidade: key, aluguelMensal: z.string().trim().regex(/^\d+(\.\d{1,2})?$/) }).strict()).min(1).max(200);
 const batchSchema = z.object({
   lote: z.string().trim().min(1).max(40),
   carteiras: z.array(z.object({ chave: key }).passthrough()).default([]),
@@ -56,8 +58,41 @@ export async function importBatch(raw: unknown, options: { apply: boolean; conte
     input: propertyCreateSchema.parse({ ...strip(item, 'chave', 'carteira', 'sincronizar'), carteiraId: placeholder }) }));
   const units = batch.unidades.map((item) => ({ chave: item.chave, imovel: item.imovel, input: unitCreateSchema.parse({ ...strip(item, 'chave', 'imovel'), imovelId: placeholder }) }));
   const tenants = batch.locatarios.map((item) => ({ chave: item.chave, input: tenantCreateSchema.parse(strip(item, 'chave')) }));
-  const contracts = batch.contratos.map((item) => ({ chave: item.chave, imovel: item.imovel, locatario: item.locatario, unidades: item.unidades,
-    input: contractCreateSchema.parse({ ...strip(item, 'chave', 'imovel', 'locatario', 'unidades'), imovelId: placeholder, locatarioId: placeholder, unidadeIds: [placeholder] }) }));
+  const contracts = batch.contratos.map((item) => {
+    const unitIds = item.unidades.map((_, index) => placeholderUnitId(index));
+    const base = contractCreateBaseSchema.parse({ ...strip(item, 'chave', 'imovel', 'locatario', 'unidades', 'alugueisPorUnidade'),
+      imovelId: placeholder, locatarioId: placeholder, unidadeIds: unitIds });
+    const hasRentMapping = item.alugueisPorUnidade !== undefined;
+    let unitRents: Array<{ unidade: string; aluguelMensal: string | null }>;
+    if (hasRentMapping) {
+      const mapped = contractRentImportSchema.parse(item.alugueisPorUnidade);
+      if (mapped.length !== item.unidades.length || new Set(mapped.map((entry) => entry.unidade)).size !== mapped.length ||
+        mapped.some((entry) => !item.unidades.includes(entry.unidade))) {
+        throw new Error(`Informe exatamente um aluguel para cada unidade do contrato "${item.chave}".`);
+      }
+      const validationInput = contractCreateSchema.parse({ ...base, alugueisPorUnidade: mapped.map((entry) => ({
+        unidadeId: unitIds[item.unidades.indexOf(entry.unidade)]!, aluguelMensal: entry.aluguelMensal,
+      })) });
+      const { alugueisPorUnidade: _validatedRents, ...input } = validationInput;
+      unitRents = mapped;
+      return { chave: item.chave, imovel: item.imovel, locatario: item.locatario, unidades: item.unidades, unitRents, input };
+    }
+
+    const totalCents = Math.round(Number(base.aluguelMensal) * 100);
+    if (totalCents > 0 && item.unidades.length === 1) {
+      const validated = contractCreateSchema.parse({ ...base, alugueisPorUnidade: [{ unidadeId: unitIds[0]!, aluguelMensal: base.aluguelMensal }] });
+      const { alugueisPorUnidade: _validatedRents, ...input } = validated;
+      unitRents = [{ unidade: item.unidades[0]!, aluguelMensal: base.aluguelMensal }];
+      return { chave: item.chave, imovel: item.imovel, locatario: item.locatario, unidades: item.unidades, unitRents, input };
+    }
+    if (totalCents === 0) {
+      if (base.terminoPrevisto < base.inicio) throw new Error(`O término do contrato "${item.chave}" deve ser posterior ao início.`);
+      if (base.encargos.filter((entry) => entry.natureza === 'aluguel').length > 1) throw new Error(`O contrato "${item.chave}" não pode ter mais de um item de aluguel.`);
+      unitRents = item.unidades.map((unidade) => ({ unidade, aluguelMensal: null }));
+      return { chave: item.chave, imovel: item.imovel, locatario: item.locatario, unidades: item.unidades, unitRents, input: base };
+    }
+    throw new Error(`Informe alugueisPorUnidade para o contrato "${item.chave}" com mais de uma unidade; o aluguel total não será dividido automaticamente.`);
+  });
   const works = batch.obras.map((item) => ({ chave: item.chave, imovel: item.imovel, responsavel: item.responsavel, unidade: item.unidade, concluida: item.concluida === true,
     input: workCreateSchema.parse({ ...strip(item, 'chave', 'imovel', 'responsavel', 'unidade', 'concluida'), imovelId: placeholder, responsavelProfissionalId: placeholder }) }));
   const issues = batch.pendencias.map((item) => ({ registro: item.registro, input: issueImportSchema.parse(strip(item, 'registro')) }));
@@ -116,8 +151,9 @@ export async function importBatch(raw: unknown, options: { apply: boolean; conte
       .innerJoin(contrato_unidades, eq(contrato_unidades.contrato_id, contratos.id))
       .where(and(eq(contratos.imovel_id, imovelId), eq(contratos.locatario_id, locatarioId), eq(contratos.inicio, item.input.inicio),
         eq(contrato_unidades.unidade_id, firstUnitId))).limit(1)) : [];
-    const record = found ?? (options.apply ? await createContract({ ...item.input, imovelId: imovelId!, locatarioId: locatarioId!,
-      unidadeIds: item.unidades.map((unit) => id('unidade', unit)!) }, options.context) : undefined);
+    const record = found ?? (options.apply ? await createImportedContract({ ...item.input, imovelId: imovelId!, locatarioId: locatarioId!,
+      unidadeIds: item.unidades.map((unit) => id('unidade', unit)!),
+      alugueisPorUnidade: item.unitRents.map((allocation) => ({ unidadeId: id('unidade', allocation.unidade)!, aluguelMensal: allocation.aluguelMensal })) }, options.context) : undefined);
     remember('contrato', item.chave, record as { id: string; codigo: string } | undefined, found ? 'existente' : 'criar');
   }
   for (const item of batch.profissionais) {

@@ -1,12 +1,12 @@
 import { and, asc, desc, eq, inArray, like, or } from 'drizzle-orm';
 import {
-  carteiras, cobranca_itens, cobrancas, contrato_encargos, contrato_unidades, contratos, imoveis, locatarios, unidades,
+  carteiras, cobranca_item_unidades, cobranca_itens, cobrancas, contrato_encargos, contrato_unidades, contratos, imoveis, locatarios, unidades,
 } from '../../db/schema.ts';
 import { nextCode } from '../common/codes.ts';
 import { rethrowConflict } from '../common/database-errors.ts';
 import { BusinessRuleError, NotFoundError } from '../common/errors.ts';
 import { withRead, withTransaction, type ReadDb, type WriteContext } from '../database/connection.ts';
-import { loadChargeStates, money, type ChargeState, type NegotiationState } from './derive.ts';
+import { cents, loadChargeStates, money, type ChargeState, type NegotiationState } from './derive.ts';
 import type { ChargeCreateDto, ChargeListQuery } from './dto.ts';
 
 const selection = {
@@ -18,6 +18,18 @@ const selection = {
 };
 
 type ChargeRow = { id: string } & Record<string, unknown>;
+
+function splitCentsByRent(totalCents: number, rows: Array<{ unidadeId: string; aluguelMensal: string }>) {
+  const totalRent = rows.reduce((sum, row) => sum + BigInt(cents(row.aluguelMensal)), 0n);
+  const portions = rows.map(row => {
+    const numerator = BigInt(totalCents) * BigInt(cents(row.aluguelMensal));
+    return { unidadeId: row.unidadeId, value: Number(numerator / totalRent), remainder: numerator % totalRent };
+  });
+  let remainder = totalCents - portions.reduce((sum, row) => sum + row.value, 0);
+  const ranked = [...portions].sort((a, b) => a.remainder === b.remainder ? a.unidadeId.localeCompare(b.unidadeId) : a.remainder > b.remainder ? -1 : 1);
+  for (let index = 0; remainder > 0; index++, remainder--) ranked[index % ranked.length]!.value++;
+  return portions.filter(row => row.value > 0);
+}
 
 function presentNegotiation(state: NegotiationState) {
   return {
@@ -41,6 +53,7 @@ function present(row: ChargeRow, state: ChargeState, units: Array<{ nome: string
     id: row.id, codigo: row.codigo, contratoId: row.contratoId, contratoCodigo: row.contratoCodigo,
     carteiraId: row.carteiraId, carteiraNome: row.carteiraNome, imovelId: row.imovelId, imovelNome: row.imovelNome,
     locatarioId: row.locatarioId, locatarioNome: row.locatarioNome, competencia: row.competencia,
+    createdAt: row.createdAt as string,
     formaPagamentoPrevista: row.formaPagamentoPrevista ?? null, observacoes: row.observacoes ?? null,
     unidades: units,
     itens: state.itens.map((item) => ({
@@ -126,9 +139,17 @@ export async function findCharge(id: string) {
 
 export async function createCharge(input: ChargeCreateDto, context: WriteContext) {
   // Validate relations up front so the client gets clear 404/422 instead of a raw constraint error.
-  const [contract] = await withRead((db) => db.select({ id: contratos.id, estado: contratos.estado }).from(contratos).where(eq(contratos.id, input.contratoId)).limit(1));
+  const [contract] = await withRead((db) => db.select({ id: contratos.id, estado: contratos.estado, aluguelMensal: contratos.aluguel_mensal }).from(contratos).where(eq(contratos.id, input.contratoId)).limit(1));
   if (!contract) throw new NotFoundError('Contrato não encontrado.');
   if (contract.estado !== 'ativo') throw new BusinessRuleError('A cobrança só pode ser emitida para um contrato ativo.');
+  const unitRentRows = await withRead(db => db.select({ unidadeId: contrato_unidades.unidade_id, aluguelMensal: contrato_unidades.aluguel_mensal })
+    .from(contrato_unidades).where(eq(contrato_unidades.contrato_id, input.contratoId)).orderBy(asc(contrato_unidades.unidade_id)));
+  if (!unitRentRows.length || unitRentRows.some(row => row.aluguelMensal == null)) {
+    throw new BusinessRuleError('Defina o aluguel de cada unidade no contrato antes de emitir uma cobrança.');
+  }
+  if (unitRentRows.reduce((sum, row) => sum + cents(row.aluguelMensal!), 0) !== cents(contract.aluguelMensal)) {
+    throw new BusinessRuleError('A soma dos aluguéis por unidade está diferente do aluguel total do contrato. Revise o contrato antes de emitir a cobrança.');
+  }
   const referencedEncargoIds = input.itens.map((item) => item.contratoEncargoId).filter((value): value is string => Boolean(value));
   if (referencedEncargoIds.length) {
     const owned = await withRead((db) => db.select({ id: contrato_encargos.id }).from(contrato_encargos)
@@ -146,10 +167,15 @@ export async function createCharge(input: ChargeCreateDto, context: WriteContext
       }).returning({ id: cobrancas.id });
       const cobrancaId = row!.id;
       for (const item of input.itens) {
-        await db.insert(cobranca_itens).values({
+        const [chargeItem] = await db.insert(cobranca_itens).values({
           cobranca_id: cobrancaId, contrato_encargo_id: item.contratoEncargoId, ordem: item.ordem, nome_emissao: item.nome,
           natureza: item.natureza, vencimento: item.vencimento, valor: item.valor, referencia: item.referencia, created_by: audit.created_by,
-        });
+        }).returning({ id: cobranca_itens.id });
+        const itemValueCents = cents(item.valor);
+        const unitShares = splitCentsByRent(itemValueCents, unitRentRows as Array<{ unidadeId: string; aluguelMensal: string }>);
+        if (unitShares.length) await db.insert(cobranca_item_unidades).values(unitShares.map(share => ({
+          cobranca_item_id: chargeItem!.id, unidade_id: share.unidadeId, valor: money(share.value), created_by: audit.created_by,
+        })));
       }
       return cobrancaId;
     });

@@ -1,0 +1,24 @@
+# Resumo financeiro diário interno; ativar somente após configurar as credenciais Gmail OAuth.
+[Unit]
+Description=Locacoes e Recebiveis - Resumo financeiro por e-mail
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=locacoes
+Group=locacoes
+WorkingDirectory=/opt/locacoes/app
+EnvironmentFile=/etc/locacoes/locacoes.env
+ExecStart=/usr/bin/node scripts/send-daily-summary.ts
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/locacoes
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+UMask=0027
