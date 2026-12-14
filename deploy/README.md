@@ -82,6 +82,10 @@ openssl rand -base64 48   # JWT_REFRESH_SECRET
 chown root:locacoes /etc/locacoes/locacoes.env && chmod 640 /etc/locacoes/locacoes.env
 ```
 
+O assistente de ajuda usa `gpt-6-luna` quando `OPENAI_API_KEY` está preenchida. Para ativá-lo, adicione a chave ao arquivo privado `/etc/locacoes/locacoes.env` e reinicie `locacoes-api`; nunca a coloque no frontend nem no pacote versionado. Sem a chave, as orientações revisadas continuam disponíveis.
+
+A integração envia à OpenAI a pergunta, a tela, o contexto recente e os resultados necessários para responder, com limites de tamanho e store: false. As planilhas são processadas localmente. A API valida a sessão, as permissões e a confirmação do usuário antes de cada gravação e registra a alteração na auditoria.
+
 ## 3. Banco de dados
 
 **Levar o banco atual (dados já migrados do cliente).** No computador de origem, pare a API

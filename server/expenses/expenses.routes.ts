@@ -1,9 +1,10 @@
+import { businessRoute } from '../modules/business-routes.ts';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../common/types.ts';
 import { created, noContent, ok } from '../common/http.ts';
 import { NotFoundError, ValidationError } from '../common/errors.ts';
-import { readJson, readParams, readQuery } from '../common/validation.ts';
+import { readJson, readParams } from '../common/validation.ts';
 import { requireAuth } from '../auth/auth.middleware.ts';
 import { requirePermission } from '../permissions/authorize.middleware.ts';
 import { PERMISSIONS } from '../permissions/permissions.ts';
@@ -15,11 +16,11 @@ import { updateExpenseSupplier } from './expenses.service.ts';
 
 export const expensesRoutes = new Hono<AppEnv>();
 expensesRoutes.use('*', requireAuth);
-expensesRoutes.get('/', requirePermission(PERMISSIONS.DESPESAS_LER), async (c) => c.json(await listExpenses(readQuery(c, expenseListQuerySchema))));
-expensesRoutes.get('/:id', requirePermission(PERMISSIONS.DESPESAS_LER), async (c) => { const row = await findExpense(readParams(c, expenseIdSchema).id); if (!row) throw new NotFoundError('Despesa não encontrada.'); return ok(c, row); });
-expensesRoutes.post('/', requirePermission(PERMISSIONS.DESPESAS_CRIAR), async (c) => created(c, await createExpense(await readJson(c, expenseCreateSchema), { actorId: c.get('user').id })));
-expensesRoutes.patch('/:id', requirePermission(PERMISSIONS.DESPESAS_CRIAR), async (c) => ok(c, await updateExpenseSupplier(readParams(c, expenseIdSchema).id, (await readJson(c, expenseSupplierSchema)).fornecedorId, { actorId: c.get('user').id })));
-expensesRoutes.post('/:id/pagamentos', requirePermission(PERMISSIONS.DESPESAS_PAGAR), async (c) => created(c, await registerPayment(readParams(c, expenseIdSchema).id, await readJson(c, paymentCreateSchema), { actorId: c.get('user').id })));
+businessRoute(expensesRoutes, 'GET', '/', PERMISSIONS.DESPESAS_LER, { query: expenseListQuerySchema }, async (c, { query }) => c.json(await listExpenses(query)));
+businessRoute(expensesRoutes, 'GET', '/:id', PERMISSIONS.DESPESAS_LER, { params: expenseIdSchema }, async (c, { params }) => { const row = await findExpense(params.id); if (!row) throw new NotFoundError('Despesa não encontrada.'); return ok(c, row); });
+businessRoute(expensesRoutes, 'POST', '/', PERMISSIONS.DESPESAS_CRIAR, { body: expenseCreateSchema }, async (c, { body }) => created(c, await createExpense(body, { actorId: c.get('user').id })));
+businessRoute(expensesRoutes, 'PATCH', '/:id', PERMISSIONS.DESPESAS_CRIAR, { params: expenseIdSchema, body: expenseSupplierSchema }, async (c, { params, body }) => ok(c, await updateExpenseSupplier(params.id, body.fornecedorId, { actorId: c.get('user').id })));
+businessRoute(expensesRoutes, 'POST', '/:id/pagamentos', PERMISSIONS.DESPESAS_PAGAR, { params: expenseIdSchema, body: paymentCreateSchema }, async (c, { params, body }) => created(c, await registerPayment(params.id, body, { actorId: c.get('user').id })));
 expensesRoutes.post('/:id/pagamentos/:pagId/estornar', requirePermission(PERMISSIONS.DESPESAS_ESTORNAR), async (c) => { const params = readParams(c, paymentParamsSchema); return ok(c, await reversePayment(params.id, params.pagId, (await readJson(c, paymentReversalSchema)).motivo, { actorId: c.get('user').id })); });
 expensesRoutes.get('/:id/documentos', requirePermission(PERMISSIONS.DESPESAS_LER), async (c) => c.json(await listLinkedDocuments({ kind: 'despesa', id: readParams(c, expenseIdSchema).id })));
 expensesRoutes.post('/:id/documentos', requirePermission(PERMISSIONS.DESPESAS_CRIAR), async (c) => { const { id } = readParams(c, expenseIdSchema); const body = await c.req.parseBody(); if (!(body.arquivo instanceof File)) throw new ValidationError('Informe um arquivo válido.'); return created(c, await addLinkedDocument({ kind: 'despesa', id }, body.arquivo, { actorId: c.get('user').id })); });

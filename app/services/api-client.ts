@@ -28,6 +28,7 @@ const newRequestId = () => typeof crypto !== 'undefined' && typeof crypto.random
 
 export const REFRESH_STORAGE_KEY = 'locacoes.auth.refresh.v1';
 type SessionStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+type ApiRequestOptions = RequestInit & { timeoutMs?: number };
 interface ClientOptions {
   baseUrl: string;
   fetch?: typeof fetch;
@@ -86,7 +87,8 @@ export class ApiClient {
 
   private clear() { this.generation++; this.publish(null); }
 
-  private async send<T>(path: string, init: RequestInit = {}, accessToken?: string): Promise<T> {
+  private async send<T>(path: string, options: ApiRequestOptions = {}, accessToken?: string): Promise<T> {
+    const { timeoutMs, ...init } = options;
     if (!path.startsWith('/') || path.startsWith('//')) throw new Error('A API exige um caminho relativo.');
     const headers = new Headers(init.headers);
     const requestId = headers.get('X-Request-Id') ?? newRequestId();
@@ -95,7 +97,7 @@ export class ApiClient {
     if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
     if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
     else headers.delete('Authorization');
-    const timeout = AbortSignal.timeout(this.options.timeoutMs ?? 15000);
+    const timeout = AbortSignal.timeout(timeoutMs ?? this.options.timeoutMs ?? 15000);
     const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
     let response: Response;
     try {
@@ -211,7 +213,7 @@ export class ApiClient {
     return { usuario: session.usuario, permissoes: session.permissoes };
   }
 
-  async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  async request<T>(path: string, init: ApiRequestOptions = {}): Promise<T> {
     if (this.loggingOut) throw sessionExpired();
     const session = !this.session || Date.parse(this.session.expiresAt) <= Date.now() + 5000 ? await this.refresh() : this.session;
     const generation = this.generation;

@@ -238,7 +238,19 @@ export const migracao_pendencias = sqliteTable('migracao_pendencias', {
   resolvida_em:instant('resolvida_em'),resolvida_por:fk('resolvida_por',()=>usuarios.id),resolucao:text('resolucao'),
 },t=>[...checks(t),index('migracao_pendencias_lote_idx').on(t.lote,t.categoria,t.id),index('migracao_pendencias_resolvida_por_idx').on(t.resolvida_por),check('migracao_pendencias_resolucao',sql`(${t.resolvida_em} IS NULL)=(${t.resolvida_por} IS NULL)`)]);
 
-export const tables = { usuarios, usuario_permissoes, auditoria_eventos, documentos, carteiras, imobiliarias, fornecedores, profissionais, socios, categorias_despesa, contas_financeiras, imoveis, locatarios, unidades, contratos, obras, contrato_unidades, contrato_encargos, obra_atividades, obra_alocacoes_equipe, obra_socios, cobrancas, despesas, obra_equipe_atividades, aportes, obra_ajustes_caixa, obra_diario, obra_pendencias, cobranca_itens, negociacoes, recebimentos, pagamentos_despesa, obra_contratacoes, aporte_cotas, negociacao_parcelas, aporte_pagamentos, documento_vinculos, documento_imovel_vinculos, recebimento_alocacoes, migracao_pendencias };
+export const assistente_solicitacoes = sqliteTable('assistente_solicitacoes', {
+  id:id(),...editable(),
+  created_by:fk('created_by',()=>usuarios.id).notNull(), updated_by:fk('updated_by',()=>usuarios.id).notNull(),
+  tela:domain('tela',['Visão geral','Carteiras','Imóveis','Unidades','Locatários','Contratos','Cobranças','Contas a pagar','Fornecedores','Fluxo de caixa','Rateios','Obras','Nova obra','Detalhe da obra','Usuários e permissões','Logs e auditoria','Migrações','Relatórios e exportações'] as const).notNull(),
+  pergunta:str('pergunta',1200).notNull(), resumo:str('resumo',1200),
+  situacao:domain('situacao',['nova','em_andamento','resolvida'] as const).notNull().default('nova'),
+  lida_em:instant('lida_em'), lida_por:fk('lida_por',()=>usuarios.id),
+  resolvida_em:instant('resolvida_em'), resolvida_por:fk('resolvida_por',()=>usuarios.id),
+},t=>[...checks(t),index('assistente_solicitacoes_status_idx').on(t.situacao,t.lida_em,t.created_at),index('assistente_solicitacoes_criador_idx').on(t.created_by,t.created_at),
+  check('assistente_solicitacoes_leitura',sql`(${t.lida_em} IS NULL)=(${t.lida_por} IS NULL)`),
+  check('assistente_solicitacoes_resolucao',sql`(${t.situacao}='resolvida' AND ${t.resolvida_em} IS NOT NULL AND ${t.resolvida_por} IS NOT NULL) OR (${t.situacao}!='resolvida' AND ${t.resolvida_em} IS NULL AND ${t.resolvida_por} IS NULL)`)]);
+
+export const tables = { usuarios, usuario_permissoes, auditoria_eventos, documentos, carteiras, imobiliarias, fornecedores, profissionais, socios, categorias_despesa, contas_financeiras, imoveis, locatarios, unidades, contratos, obras, contrato_unidades, contrato_encargos, obra_atividades, obra_alocacoes_equipe, obra_socios, cobrancas, despesas, obra_equipe_atividades, aportes, obra_ajustes_caixa, obra_diario, obra_pendencias, cobranca_itens, negociacoes, recebimentos, pagamentos_despesa, obra_contratacoes, aporte_cotas, negociacao_parcelas, aporte_pagamentos, documento_vinculos, documento_imovel_vinculos, recebimento_alocacoes, migracao_pendencias, assistente_solicitacoes };
 export type EntityName = keyof typeof tables;
 export type EntityModels = { [K in EntityName]: typeof tables[K]['$inferSelect'] };
 export type EntityInserts = { [K in EntityName]: typeof tables[K]['$inferInsert'] };

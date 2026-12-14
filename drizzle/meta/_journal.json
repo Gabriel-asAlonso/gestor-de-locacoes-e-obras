@@ -148,6 +148,13 @@
       "when": 1795618374946,
       "tag": "0020_obras_pagamentos_referencias",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1796860800000,
+      "tag": "0021_assistente_solicitacoes",
+      "breakpoints": true
     }
   ]
 }

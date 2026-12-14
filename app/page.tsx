@@ -94,6 +94,8 @@ import { LogsPage } from "./components/logs/logs-page";
 import { MigrationsPage } from "./components/migrations/migrations-page";
 import { MissingDataBadge, MissingDataNotice, RecordGapsProvider, useIncompleteFirst, withoutPlaceholder } from "./components/migrations/record-gaps";
 import { SessionGate } from "./session-gate";
+import { AssistantWidget } from "./components/assistant/assistant-widget";
+import { MasterEscalationInbox } from "./components/assistant/master-escalation-inbox";
 import type { SessionInfo } from "./services/api-client";
 import { userAccessService, type ListedUser } from "./services/user-access.service";
 import { reportClientError } from "./services/client-observability";
@@ -796,8 +798,8 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     toastTimerRef.current = null;
     setToast(null);
   };
-  const changePage = (next: Page) => {
-    const destinationModule = next === 'Contas a pagar' || next === 'Fornecedores' || next === 'Fluxo de caixa' || next === 'Rateios' ? 'Financeiro' : activeModule;
+  const changePage = (next: Page, requestedModule?: AppModule) => {
+    const destinationModule = requestedModule ?? (next === 'Contas a pagar' || next === 'Fornecedores' || next === 'Fluxo de caixa' || next === 'Rateios' ? 'Financeiro' : activeModule);
     if (!canViewPage(next, destinationModule)) return;
     if (destinationModule !== activeModule) setActiveModule(destinationModule);
     setPage(next);
@@ -807,13 +809,19 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     setCategoryFilter("Todas as categorias");
     setMenuOpen(false);
     setContentState(current => current === 'loading' ? current : navigator.onLine ? "ready" : "error");
-    if (next === 'Visão geral' && activeModule === 'Módulo 2') {
+    if (next === 'Visão geral' && destinationModule === 'Módulo 2') {
       void Promise.all([registryService.getWorkPanel(), registryService.listWorkFinances()]).then(([panel, finances]) => {
         setWorkPanel(panel);
         setWorkFinanceById(Object.fromEntries(finances.map((finance) => [finance.workDatabaseId, finance])));
       }).catch(() => setContentState('error'));
     }
     window.requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "auto" }));
+  };
+  const navigateFromAssistant = (destination: { page: string; module: string }) => {
+    const targetPage = (['Visão geral', 'Carteiras', 'Imóveis', 'Unidades', 'Locatários', 'Contratos', 'Cobranças', 'Contas a pagar', 'Fornecedores', 'Fluxo de caixa', 'Rateios', 'Obras', 'Relatórios e exportações'] as Page[]).find(candidate => candidate === destination.page);
+    const targetModule = (['Módulo 1', 'Módulo 2', 'Financeiro'] as AppModule[]).find(candidate => candidate === destination.module);
+    if (!targetPage || !targetModule || !canViewPage(targetPage, targetModule)) return;
+    changePage(targetPage, targetModule);
   };
   const changeModule = (next: AppModule) => {
     if ((next === 'Módulo 1' && !canUseModuleOne) || (next === 'Módulo 2' && !canUseModuleTwo) || (next === 'Financeiro' && !canUseModuleFinanceiro)) return;
@@ -1150,6 +1158,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
           <span className="topbar-brand-mark" aria-hidden="true"><span>L</span><i /><span>R</span></span>
           <nav className="breadcrumb" aria-label="Trilha de navegação">{breadcrumbTrail(activeModule, page).map((segment, index, list) => <span key={`${index}-${segment}`} className={index === list.length - 1 ? "breadcrumb-current" : undefined} aria-current={index === list.length - 1 ? "page" : undefined}>{segment}</span>)}</nav>
         </div>
+        {session.usuario.perfilCodigo === 'master' && <MasterEscalationInbox />}
         <div className="topbar-context" title="Sessão protegida, permissões aplicadas e operações registradas na base."><span className="context-dot" /> Operação conectada</div>
       </header>
       <div className="content">
@@ -1239,6 +1248,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     {agencyModalOpen && <AgencyModal agencies={agencyRecords} onClose={() => setAgencyModalOpen(false)} onSave={saveAgency} />}
     {form && <EntityForm kind={form} portfolio={form === "portfolio" ? editingPortfolio : null} property={form === "property" ? editingProperty : null} unit={form === "unit" ? editingUnit : null} tenant={form === "tenant" ? editingTenant : null} documents={(form === "tenant" && editingTenant) || (form === "unit" && editingUnit) ? documentsByOwner[(editingTenant ?? editingUnit)!.id] ?? [] : []} categorizedDocuments={form === "property" && editingProperty ? categorizedDocumentsByOwner[editingProperty.id] ?? createEmptyCategorizedDocuments() : undefined} chargeSourceContract={form === "charge" ? chargeSourceContract : null} portfolioOptions={portfolioRecords} propertyOptions={propertyRecords} unitOptions={unitRecords} tenantOptions={tenantRecords} agencyOptions={agencyRecords} contractOptions={contractRecords} chargeOptions={chargeRecords} supplierOptions={supplierRecords} onClose={() => { setForm(null); setEditingPortfolio(null); setEditingProperty(null); setEditingUnit(null); setEditingTenant(null); setChargeSourceContract(null); }} onSave={saveForm} />}
     {toast && <SuccessToast message={toast} onClose={dismissToast} />}
+    <AssistantWidget screen={page} module={activeModule} permissions={session.permissoes} onNavigate={navigateFromAssistant} />
   </main></RecordGapsProvider>;
 }
 

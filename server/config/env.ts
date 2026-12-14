@@ -44,6 +44,10 @@ const EnvSchema = z.object({
   JWT_REFRESH_EXPIRES_IN: duration('7d'),
 
   CORS_ORIGINS: z.string().default(''),
+  // Optional so the installation can start before the AI provider key is configured.
+  OPENAI_API_KEY: z.string().trim().optional().transform((value) => value || undefined),
+  OPENAI_MODEL: z.string().trim().min(1).default('gpt-6-luna'),
+  OPENAI_FALLBACK_MODEL: z.string().trim().optional().transform((value) => value || undefined),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error', 'critical']).default('info'),
 
   // Only enable behind a local reverse proxy (Nginx) that overwrites X-Real-IP.

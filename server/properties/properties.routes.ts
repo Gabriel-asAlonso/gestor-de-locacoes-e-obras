@@ -1,9 +1,10 @@
+import { businessRoute } from '../modules/business-routes.ts';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../common/types.ts';
 import { created, noContent, ok } from '../common/http.ts';
 import { NotFoundError, ValidationError } from '../common/errors.ts';
-import { readJson, readParams, readQuery } from '../common/validation.ts';
+import { readParams } from '../common/validation.ts';
 import { requireAuth } from '../auth/auth.middleware.ts';
 import { requirePermission } from '../permissions/authorize.middleware.ts';
 import { PERMISSIONS } from '../permissions/permissions.ts';
@@ -13,10 +14,10 @@ import { addPropertyDocument, listPropertyDocuments, PROPERTY_DOCUMENT_TOPICS, r
 
 export const propertiesRoutes = new Hono<AppEnv>();
 propertiesRoutes.use('*', requireAuth);
-propertiesRoutes.get('/', requirePermission(PERMISSIONS.IMOVEIS_LER), async (c) => c.json(await listProperties(readQuery(c, propertyListQuerySchema))));
-propertiesRoutes.get('/:id', requirePermission(PERMISSIONS.IMOVEIS_LER), async (c) => { const row = await findProperty(readParams(c, propertyIdSchema).id); if (!row) throw new NotFoundError('Imóvel não encontrado.'); return ok(c, row); });
-propertiesRoutes.post('/', requirePermission(PERMISSIONS.IMOVEIS_CRIAR), async (c) => created(c, await createProperty(await readJson(c, propertyCreateSchema), { actorId: c.get('user').id })));
-propertiesRoutes.patch('/:id', requirePermission(PERMISSIONS.IMOVEIS_EDITAR), async (c) => ok(c, await updateProperty(readParams(c, propertyIdSchema).id, await readJson(c, propertyPatchSchema), { actorId: c.get('user').id })));
+businessRoute(propertiesRoutes, 'GET', '/', PERMISSIONS.IMOVEIS_LER, { query: propertyListQuerySchema }, async (c, { query }) => c.json(await listProperties(query)));
+businessRoute(propertiesRoutes, 'GET', '/:id', PERMISSIONS.IMOVEIS_LER, { params: propertyIdSchema }, async (c, { params }) => { const row = await findProperty(params.id); if (!row) throw new NotFoundError('Imóvel não encontrado.'); return ok(c, row); });
+businessRoute(propertiesRoutes, 'POST', '/', PERMISSIONS.IMOVEIS_CRIAR, { body: propertyCreateSchema }, async (c, { body }) => created(c, await createProperty(body, { actorId: c.get('user').id })));
+businessRoute(propertiesRoutes, 'PATCH', '/:id', PERMISSIONS.IMOVEIS_EDITAR, { params: propertyIdSchema, body: propertyPatchSchema }, async (c, { params, body }) => ok(c, await updateProperty(params.id, body, { actorId: c.get('user').id })));
 propertiesRoutes.get('/:id/documentos', requirePermission(PERMISSIONS.IMOVEIS_LER), async (c) => {
   const { id } = readParams(c, propertyIdSchema);
   return c.json(await listPropertyDocuments(id));

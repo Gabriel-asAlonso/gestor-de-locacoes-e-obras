@@ -1,8 +1,9 @@
+import { businessRoute } from '../modules/business-routes.ts';
 import { Hono } from 'hono';
 import type { AppEnv } from '../common/types.ts';
 import { created, ok } from '../common/http.ts';
 import { ValidationError } from '../common/errors.ts';
-import { readJson, readParams, readQuery } from '../common/validation.ts';
+import { readParams } from '../common/validation.ts';
 import { requireAuth } from '../auth/auth.middleware.ts';
 import { requirePermission } from '../permissions/authorize.middleware.ts';
 import { PERMISSIONS } from '../permissions/permissions.ts';
@@ -11,12 +12,12 @@ import { addJournalFile, createJournalEntry, createPending, findJournalEntry, li
 
 export const journalRoutes = new Hono<AppEnv>();
 journalRoutes.use('*', requireAuth);
-journalRoutes.get('/', requirePermission(PERMISSIONS.OBRAS_LER), async (c) => c.json(await listJournal(readParams(c, journalParams).obraId, readQuery(c, journalQuerySchema))));
-journalRoutes.get('/:id', requirePermission(PERMISSIONS.OBRAS_LER), async (c) => {
-  const p = readParams(c, journalEntryParams); return ok(c, await findJournalEntry(p.obraId, p.id));
+businessRoute(journalRoutes, 'GET', '/', PERMISSIONS.OBRAS_LER, { params: journalParams, query: journalQuerySchema }, async (c, { params, query }) => c.json(await listJournal(params.obraId, query)));
+businessRoute(journalRoutes, 'GET', '/:id', PERMISSIONS.OBRAS_LER, { params: journalEntryParams }, async (c, { params }) => {
+  const p = params; return ok(c, await findJournalEntry(p.obraId, p.id));
 });
-journalRoutes.post('/', requirePermission(PERMISSIONS.OBRAS_EDITAR), async (c) => created(c,
-  await createJournalEntry(readParams(c, journalParams).obraId, await readJson(c, journalCreateSchema), { actorId: c.get('user').id })));
+businessRoute(journalRoutes, 'POST', '/', PERMISSIONS.OBRAS_EDITAR, { params: journalParams, body: journalCreateSchema }, async (c, { params, body }) => created(c,
+  await createJournalEntry(params.obraId, body, { actorId: c.get('user').id })));
 journalRoutes.post('/:id/documentos', requirePermission(PERMISSIONS.DOCUMENTOS_GERIR), async (c) => {
   const p = readParams(c, journalEntryParams);
   const body = await c.req.parseBody();
@@ -26,9 +27,9 @@ journalRoutes.post('/:id/documentos', requirePermission(PERMISSIONS.DOCUMENTOS_G
 
 export const pendingRoutes = new Hono<AppEnv>();
 pendingRoutes.use('*', requireAuth);
-pendingRoutes.get('/', requirePermission(PERMISSIONS.OBRAS_LER), async (c) => c.json(await listPending(readParams(c, journalParams).obraId)));
-pendingRoutes.post('/', requirePermission(PERMISSIONS.OBRAS_EDITAR), async (c) => created(c,
-  await createPending(readParams(c, journalParams).obraId, await readJson(c, pendingCreateSchema), { actorId: c.get('user').id })));
-pendingRoutes.post('/:id/resolver', requirePermission(PERMISSIONS.OBRAS_EDITAR), async (c) => {
-  const p = readParams(c, journalEntryParams); return ok(c, await resolvePending(p.obraId, p.id, { actorId: c.get('user').id }));
+businessRoute(pendingRoutes, 'GET', '/', PERMISSIONS.OBRAS_LER, { params: journalParams }, async (c, { params }) => c.json(await listPending(params.obraId)));
+businessRoute(pendingRoutes, 'POST', '/', PERMISSIONS.OBRAS_EDITAR, { params: journalParams, body: pendingCreateSchema }, async (c, { params, body }) => created(c,
+  await createPending(params.obraId, body, { actorId: c.get('user').id })));
+businessRoute(pendingRoutes, 'POST', '/:id/resolver', PERMISSIONS.OBRAS_EDITAR, { params: journalEntryParams }, async (c, { params }) => {
+  const p = params; return ok(c, await resolvePending(p.obraId, p.id, { actorId: c.get('user').id }));
 });

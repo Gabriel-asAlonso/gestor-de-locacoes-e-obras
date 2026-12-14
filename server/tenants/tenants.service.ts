@@ -2,7 +2,7 @@ import { and, asc, desc, eq, isNull, like, or } from 'drizzle-orm';
 import { imobiliarias, locatarios } from '../../db/schema.ts';
 import { nextCode } from '../common/codes.ts';
 import { rethrowConflict } from '../common/database-errors.ts';
-import { NotFoundError } from '../common/errors.ts';
+import { ConflictError, NotFoundError } from '../common/errors.ts';
 import { withRead, withTransaction, type WriteContext } from '../database/connection.ts';
 import type { TenantCreateDto, TenantListQuery, TenantPatchDto } from './dto.ts';
 
@@ -66,7 +66,7 @@ export async function createTenant(input: TenantCreateDto, context: WriteContext
   } catch (error) { rethrowConflict(error, 'Já existe um locatário com este documento.'); }
 }
 
-export async function updateTenant(id: string, input: TenantPatchDto, context: WriteContext) {
+export async function updateTenant(id: string, input: TenantPatchDto, context: WriteContext, expectedUpdatedAt?: string) {
   if (!await findTenant(id)) throw new NotFoundError('Locatário não encontrado.');
   if (input.imobiliariaId) await assertActiveAgency(input.imobiliariaId);
   try {
@@ -79,7 +79,9 @@ export async function updateTenant(id: string, input: TenantPatchDto, context: W
         ['observacoes', 'observacoes'],
       ];
       for (const [source, target] of map) if (input[source] !== undefined) (values as Record<string, unknown>)[target] = input[source];
-      await db.update(locatarios).set(values).where(eq(locatarios.id, id));
+      const changed = await db.update(locatarios).set(values).where(and(eq(locatarios.id, id), eq(locatarios.ativo, true),
+        expectedUpdatedAt === undefined ? undefined : eq(locatarios.updated_at, expectedUpdatedAt))).returning({ id: locatarios.id });
+      if (!changed.length) throw new ConflictError('O cadastro mudou depois da análise. Envie novamente a planilha para conferir os dados atuais.');
     });
   } catch (error) { rethrowConflict(error, 'Já existe um locatário com este documento.'); }
   return (await findTenant(id))!;
