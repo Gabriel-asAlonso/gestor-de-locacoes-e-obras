@@ -1,0 +1,26 @@
+# Ingestão de boletos por e-mail (Fase A: tudo cai na fila de revisão humana).
+# Ativar somente após: (1) credenciais Gmail OAuth com escopo gmail.readonly,
+# (2) GMAIL_INGEST_ENABLED=true e GMAIL_INGEST_QUERY definidos no ambiente.
+[Unit]
+Description=Locacoes e Recebiveis - Ingestao de boletos por e-mail
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=locacoes
+Group=locacoes
+WorkingDirectory=/opt/locacoes/app
+EnvironmentFile=/etc/locacoes/locacoes.env
+ExecStart=/usr/bin/node scripts/ingest-financial-emails.ts
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/locacoes
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+UMask=0027

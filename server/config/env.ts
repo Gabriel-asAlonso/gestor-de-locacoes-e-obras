@@ -64,6 +64,13 @@ const EnvSchema = z.object({
   GMAIL_SENDER_EMAIL: z.string().default('').refine(value => !value || z.email().safeParse(value).success, 'GMAIL_SENDER_EMAIL deve ser um e-mail válido.'),
   GMAIL_SENDER_NAME: z.string().trim().min(1).default('JCK/Checky — Resumo financeiro'),
   EMAIL_DAILY_SUMMARY_USER_ALLOWLIST: z.string().default('').transform(value => [...new Set(value.split(',').map(email => email.trim().toLowerCase()).filter(Boolean))]).pipe(z.array(z.email())),
+
+  // Ingestão de boletos por e-mail (Fase A: tudo cai na fila de revisão). Desligada por padrão.
+  // Exige que o refresh token do Gmail tenha também o escopo gmail.readonly.
+  GMAIL_INGEST_ENABLED: z.string().default('false').transform(value => value.trim().toLowerCase() === 'true'),
+  // Query de busca do Gmail que CONFINA o que o worker lê (ex.: um rótulo). Nunca lê fora disto.
+  GMAIL_INGEST_QUERY: z.string().trim().min(1).default('has:attachment newer_than:14d'),
+  GMAIL_INGEST_MAX: z.coerce.number().int().min(1).max(100).default(25),
 }).superRefine((value, ctx) => {
   const oauthCredentials = [value.GMAIL_OAUTH_CLIENT_ID, value.GMAIL_OAUTH_CLIENT_SECRET, value.GMAIL_OAUTH_REFRESH_TOKEN];
   if (oauthCredentials.some(Boolean) && (oauthCredentials.some(field => !field) || !value.GMAIL_SENDER_EMAIL)) {

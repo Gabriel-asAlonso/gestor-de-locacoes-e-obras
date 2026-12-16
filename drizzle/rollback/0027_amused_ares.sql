@@ -1,0 +1,11 @@
+DROP TRIGGER IF EXISTS entrada_financeira_email_no_delete;
+DROP TRIGGER IF EXISTS entrada_financeira_email_audit_update;
+DROP TRIGGER IF EXISTS entrada_financeira_email_updated_at;
+DROP TRIGGER IF EXISTS entrada_financeira_email_author_update;
+DROP TRIGGER IF EXISTS entrada_financeira_email_status_transition;
+DROP TRIGGER IF EXISTS entrada_financeira_email_identity;
+DROP TRIGGER IF EXISTS entrada_financeira_email_context_update;
+DROP TRIGGER IF EXISTS entrada_financeira_email_audit_insert;
+DROP TRIGGER IF EXISTS entrada_financeira_email_author_insert;
+DROP TRIGGER IF EXISTS entrada_financeira_email_context_insert;
+DROP TABLE IF EXISTS entrada_financeira_email;

@@ -16,6 +16,7 @@ import { logsRoutes } from './logs/logs.routes.ts';
 import { emailPreferencesRoutes } from './email/preferences.routes.ts';
 import { createAssistantRoutes } from './assistant/assistant.routes.ts';
 import { createOperationalTools } from './assistant/operational-tools.ts';
+import { financialIntakeRoutes } from './financial-intake/intake.routes.ts';
 
 export function buildApp(): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -40,6 +41,7 @@ export function buildApp(): Hono<AppEnv> {
   api.route('/permissions', permissionsRoutes);
   api.route('/logs', logsRoutes);
   api.route('/email/preferences', emailPreferencesRoutes);
+  api.route('/entradas-financeiras', financialIntakeRoutes);
   const operations = registerModules(api);
   api.route('/assistant', createAssistantRoutes(createOperationalTools(operations), request => app.fetch(request)));
   app.route('/api', api);

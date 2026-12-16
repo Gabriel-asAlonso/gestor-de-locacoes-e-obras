@@ -432,6 +432,20 @@ type ExpenseDto = {
 
 export type SupplierRecord = { databaseId: string; name: string; phone?: string };
 export type CategoryRecord = { databaseId: string; codigo: string; name: string };
+export type FinancialIntakeExtraction = {
+  tipoDocumento?: string | null; fornecedorNome?: string | null; fornecedorDocumento?: string | null;
+  valor?: string | null; vencimento?: string | null; dataEmissao?: string | null; competencia?: string | null;
+  descricao?: string | null; numeroDocumento?: string | null; confianca?: string | null;
+};
+export type FinancialIntakeRecord = {
+  id: string; remetente: string | null; assunto: string | null; recebidoEm: string | null;
+  anexoNome: string | null; confianca: 'alta' | 'media' | 'baixa' | null; motivo: string | null;
+  createdAt: string; dados: FinancialIntakeExtraction | null;
+};
+export type FinancialIntakeRegisterInput = {
+  fornecedorId: string; categoriaId: string; descricao: string; valor: string; vencimento: string;
+  competencia?: string; numeroDocumento?: string; dataEmissao?: string;
+};
 export type ExpenseStatusLabel = 'Pendente' | 'Pago' | 'Vencido';
 export type ExpenseRecord = {
   databaseId: string; id: string; supplierLocked?: boolean; supplierId: string; supplier: string; description: string; category: string; amount: number; balance: number;
@@ -908,6 +922,23 @@ export const registryService = {
   async listExpenses(search = ''): Promise<ExpenseRecord[]> {
     const result = await apiClient.request<Collection<ExpenseDto>>(`/despesas${search ? `?search=${encodeURIComponent(search)}` : ''}`);
     return result.data.map(mapExpense);
+  },
+  async listFinancialIntake(): Promise<FinancialIntakeRecord[]> {
+    const result = await apiClient.request<Collection<FinancialIntakeRecord>>('/entradas-financeiras');
+    return result.data;
+  },
+  async countFinancialIntake(): Promise<number> {
+    const result = await apiClient.request<{ count: number }>('/entradas-financeiras/count');
+    return result.count;
+  },
+  async registerFinancialIntake(id: string, input: FinancialIntakeRegisterInput): Promise<void> {
+    await apiClient.request(`/entradas-financeiras/${id}/cadastrar`, { method: 'POST', body: JSON.stringify(input) });
+  },
+  async discardFinancialIntake(id: string, motivo: string): Promise<void> {
+    await apiClient.request(`/entradas-financeiras/${id}/descartar`, { method: 'POST', body: JSON.stringify({ motivo }) });
+  },
+  async financialIntakeAttachment(id: string): Promise<Blob> {
+    return apiClient.requestBlob(`/entradas-financeiras/${id}/anexo`);
   },
   getExpense: async (databaseId: string) => mapExpense(await apiClient.request<ExpenseDto>(`/despesas/${databaseId}`)),
   async saveExpense(data: FormData, categories: CategoryRecord[], suppliers: SupplierRecord[]): Promise<ExpenseRecord> {
