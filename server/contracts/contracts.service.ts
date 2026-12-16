@@ -2,9 +2,11 @@ import { and, asc, desc, eq, inArray, like, or } from 'drizzle-orm';
 import { carteiras, cobrancas, contratos, contrato_encargos, contrato_unidades, imoveis, locatarios, unidades } from '../../db/schema.ts';
 import { nextCode } from '../common/codes.ts';
 import { rethrowConflict } from '../common/database-errors.ts';
-import { BusinessRuleError, NotFoundError } from '../common/errors.ts';
-import { withRead, withTransaction, type ReadDb, type WriteContext } from '../database/connection.ts';
+import { BusinessRuleError, NotFoundError, ValidationError } from '../common/errors.ts';
+import { withRead, withTransaction, type Audit, type ReadDb, type WriteContext, type WriteDb } from '../database/connection.ts';
 import { cents } from '../charges/derive.ts';
+import { findProperty, insertPropertyWithUnits } from '../properties/properties.service.ts';
+import type { PropertyWithContractCreateDto } from './dto.ts';
 import type { ContractCreateDto, ContractListQuery, ContractPatchDto } from './dto.ts';
 
 const selection = {
@@ -87,40 +89,78 @@ async function persistContract(input: ContractImportDto, context: WriteContext) 
   if (chosenUnits.some((unit) => unit.imovelId !== input.imovelId)) throw new BusinessRuleError('Todas as unidades devem pertencer ao imóvel do contrato.');
 
   try {
-    const id = await withTransaction(context, async (db, audit) => {
-      const codes = await db.select({ codigo: contratos.codigo }).from(contratos);
-      const [row] = await db.insert(contratos).values({
-        codigo: nextCode('CTR', codes.map((item) => item.codigo)), imovel_id: input.imovelId, locatario_id: input.locatarioId,
-        inicio: input.inicio, termino_previsto: input.terminoPrevisto, aluguel_mensal: input.aluguelMensal, dia_vencimento: input.diaVencimento,
-        indice_reajuste: input.indiceReajuste, mes_reajuste: input.mesReajuste ?? null,
-        forma_pagamento_prevista: input.formaPagamentoPrevista ?? null, forma_pagamento_texto: input.formaPagamentoTexto,
-        observacoes: input.observacoes, estado: 'rascunho', finalidade: input.finalidade, data_ocupacao: input.dataOcupacao,
-        data_assinatura: input.dataAssinatura, referencia_pagamento: input.referenciaPagamento,
-        periodicidade_reajuste_meses: input.periodicidadeReajusteMeses ?? null, multa_atraso_percentual: input.multaAtrasoPercentual,
-        juros_mensal_percentual: input.jurosMensalPercentual, canal_envio: input.canalEnvio, garantia_tipo: input.garantiaTipo,
-        garantia_detalhe: input.garantiaDetalhe, regra_primeira_cobranca: input.regraPrimeiraCobranca, nome_documento: input.nomeDocumento,
-        created_by: audit.created_by, updated_by: audit.updated_by,
-      }).returning({ id: contratos.id });
-      const contractId = row!.id;
-      // Units and charges are only mutable while the contract is a draft (DB trigger enforces this),
-      // so the composition is written first and the contract is then activated (rascunho → ativo).
-      for (const allocation of input.alugueisPorUnidade) {
-        await db.insert(contrato_unidades).values({ contrato_id: contractId, unidade_id: allocation.unidadeId, aluguel_mensal: allocation.aluguelMensal, created_by: audit.created_by });
-      }
-      let ordem = 0;
-      for (const encargo of input.encargos) {
-        ordem += 1;
-        await db.insert(contrato_encargos).values({
-          contrato_id: contractId, ordem, nome: encargo.nome, natureza: encargo.natureza,
-          valor_base: encargo.natureza === 'aluguel' ? null : encargo.valorBase,
-          created_by: audit.created_by, updated_by: audit.updated_by,
-        });
-      }
-      await db.update(contratos).set({ estado: 'ativo', updated_at: audit.updated_at, updated_by: audit.updated_by }).where(eq(contratos.id, contractId));
-      return contractId;
-    });
+    const id = await withTransaction(context, (db, audit) => insertContract(db, audit, input));
     return (await findContract(id))!;
   } catch (error) { rethrowConflict(error, 'Conflito ao criar o contrato (código ou composição duplicada).'); }
+}
+
+/** Insere o contrato (rascunho → ativo), a composição e os encargos dentro de uma transação já aberta.
+ * As unidades e a composição só podem mudar enquanto o contrato é rascunho (trigger no banco), por isso
+ * a composição é gravada antes de ativar. Reutilizável por criações compostas numa só transação. */
+async function insertContract(db: WriteDb, audit: Audit, input: ContractImportDto): Promise<string> {
+  const codes = await db.select({ codigo: contratos.codigo }).from(contratos);
+  const [row] = await db.insert(contratos).values({
+    codigo: nextCode('CTR', codes.map((item) => item.codigo)), imovel_id: input.imovelId, locatario_id: input.locatarioId,
+    inicio: input.inicio, termino_previsto: input.terminoPrevisto, aluguel_mensal: input.aluguelMensal, dia_vencimento: input.diaVencimento,
+    indice_reajuste: input.indiceReajuste, mes_reajuste: input.mesReajuste ?? null,
+    forma_pagamento_prevista: input.formaPagamentoPrevista ?? null, forma_pagamento_texto: input.formaPagamentoTexto,
+    observacoes: input.observacoes, estado: 'rascunho', finalidade: input.finalidade, data_ocupacao: input.dataOcupacao,
+    data_assinatura: input.dataAssinatura, referencia_pagamento: input.referenciaPagamento,
+    periodicidade_reajuste_meses: input.periodicidadeReajusteMeses ?? null, multa_atraso_percentual: input.multaAtrasoPercentual,
+    juros_mensal_percentual: input.jurosMensalPercentual, canal_envio: input.canalEnvio, garantia_tipo: input.garantiaTipo,
+    garantia_detalhe: input.garantiaDetalhe, regra_primeira_cobranca: input.regraPrimeiraCobranca, nome_documento: input.nomeDocumento,
+    created_by: audit.created_by, updated_by: audit.updated_by,
+  }).returning({ id: contratos.id });
+  const contractId = row!.id;
+  for (const allocation of input.alugueisPorUnidade) {
+    await db.insert(contrato_unidades).values({ contrato_id: contractId, unidade_id: allocation.unidadeId, aluguel_mensal: allocation.aluguelMensal, created_by: audit.created_by });
+  }
+  let ordem = 0;
+  for (const encargo of input.encargos) {
+    ordem += 1;
+    await db.insert(contrato_encargos).values({
+      contrato_id: contractId, ordem, nome: encargo.nome, natureza: encargo.natureza,
+      valor_base: encargo.natureza === 'aluguel' ? null : encargo.valorBase,
+      created_by: audit.created_by, updated_by: audit.updated_by,
+    });
+  }
+  await db.update(contratos).set({ estado: 'ativo', updated_at: audit.updated_at, updated_by: audit.updated_by }).where(eq(contratos.id, contractId));
+  return contractId;
+}
+
+/** 3.2.3 — implantação completa numa ÚNICA transação: cria o imóvel, as suas unidades e o contrato de
+ * locação (com o aluguel rateado pelas unidades criadas) para um locatário já existente. Se qualquer etapa
+ * falhar, nada é gravado — sem imóvel, unidade ou contrato órfãos. Carteira e locatário devem existir. */
+export async function createPropertyWithUnitsAndContract(input: PropertyWithContractCreateDto, context: WriteContext) {
+  const [portfolio] = await withRead((db) => db.select({ id: carteiras.id }).from(carteiras).where(and(eq(carteiras.id, input.carteiraId), eq(carteiras.ativo, true))).limit(1));
+  if (!portfolio) throw new NotFoundError('Carteira não encontrada ou inativa.');
+  const [tenant] = await withRead((db) => db.select({ id: locatarios.id }).from(locatarios).where(and(eq(locatarios.id, input.locatarioId), eq(locatarios.ativo, true))).limit(1));
+  if (!tenant) throw new NotFoundError('Locatário não encontrado ou inativo.');
+
+  const totalCents = cents(input.aluguelMensal);
+  if (totalCents <= 0) throw new ValidationError('O aluguel mensal deve ser maior que zero.');
+
+  try {
+    const { propertyId, contractId } = await withTransaction(context, async (db, audit) => {
+      const { propertyId, unitIds } = await insertPropertyWithUnits(db, audit, input);
+      // Rateio do aluguel pelas unidades recém-criadas: divisão igual, sobra de centavos nas primeiras.
+      const base = Math.floor(totalCents / unitIds.length);
+      const remainder = totalCents - base * unitIds.length;
+      const alugueisPorUnidade = unitIds.map((unidadeId, index) => ({ unidadeId, aluguelMensal: ((base + (index < remainder ? 1 : 0)) / 100).toFixed(2) }));
+      const contractInput: ContractImportDto = {
+        imovelId: propertyId, locatarioId: input.locatarioId, unidadeIds: unitIds,
+        alugueisPorUnidade, encargos: [{ nome: 'Aluguel', natureza: 'aluguel', valorBase: null }],
+        inicio: input.inicio, terminoPrevisto: input.terminoPrevisto, aluguelMensal: (totalCents / 100).toFixed(2), diaVencimento: input.diaVencimento,
+        indiceReajuste: null, mesReajuste: null, formaPagamentoPrevista: null, formaPagamentoTexto: null, observacoes: null,
+        finalidade: null, dataOcupacao: null, dataAssinatura: null, referenciaPagamento: null, periodicidadeReajusteMeses: null,
+        multaAtrasoPercentual: null, jurosMensalPercentual: null, canalEnvio: null, garantiaTipo: null, garantiaDetalhe: null,
+        regraPrimeiraCobranca: null, nomeDocumento: null,
+      };
+      const contractId = await insertContract(db, audit, contractInput);
+      return { propertyId, contractId };
+    });
+    return { imovel: (await findProperty(propertyId))!, contrato: (await findContract(contractId))! };
+  } catch (error) { rethrowConflict(error, 'Conflito ao implantar o imóvel com o contrato (código ou composição duplicada).'); }
 }
 
 export async function createContract(input: ContractCreateDto, context: WriteContext) {

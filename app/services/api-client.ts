@@ -256,6 +256,48 @@ export class ApiClient {
     }
   }
 
+  private async openStream(path: string, init: RequestInit, accessToken: string): Promise<Response> {
+    if (!path.startsWith('/') || path.startsWith('//')) throw new Error('A API exige um caminho relativo.');
+    const headers = new Headers(init.headers);
+    const requestId = headers.get('X-Request-Id') ?? newRequestId();
+    headers.set('X-Request-Id', requestId);
+    headers.set('Accept', 'text/event-stream');
+    if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+    headers.set('Authorization', `Bearer ${accessToken}`);
+    // A long safety limit guards against a hung connection without cutting a normal answer short.
+    const timeout = AbortSignal.timeout(60000);
+    const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+    try {
+      return await (this.options.fetch ?? fetch)(`${this.options.baseUrl.replace(/\/$/, '')}${path}`, {
+        ...init, headers, signal, cache: 'no-store', credentials: 'omit', redirect: 'error',
+      });
+    } catch {
+      if (init.signal?.aborted) throw new ApiError('Consulta cancelada.', 0, 'CANCELADA');
+      throw new ApiError(timeout.aborted ? 'A API demorou a responder. Tente novamente.' : 'Não foi possível conectar à API. Verifique a conexão e tente novamente.', 0, timeout.aborted ? 'REQUEST_TIMEOUT' : 'CONEXAO', [], requestId);
+    }
+  }
+
+  /** Opens a Server-Sent Events stream (e.g. the assistant chat). The caller reads `response.body`. */
+  async requestStream(path: string, init: RequestInit = {}): Promise<Response> {
+    if (this.loggingOut) throw sessionExpired();
+    const session = !this.session || Date.parse(this.session.expiresAt) <= Date.now() + 5000 ? await this.refresh() : this.session;
+    const generation = this.generation;
+    let response = await this.openStream(path, init, session.token);
+    if (response.status === 401 && generation === this.generation && !this.loggingOut && !init.signal?.aborted) {
+      const renewed = this.session && this.session.token !== session.token ? this.session : await this.refresh();
+      response = await this.openStream(path, init, renewed.token);
+    }
+    if (generation !== this.generation || this.loggingOut) throw sessionExpired();
+    if (!response.ok) {
+      const body: unknown = await response.clone().json().catch(() => undefined);
+      const error = isObject(body) && isObject(body.error) ? body.error : null;
+      const bodyRequestId = isObject(body) && typeof body.requestId === 'string' ? body.requestId : response.headers.get('X-Request-Id') ?? undefined;
+      if (response.status === 401) this.clear();
+      throw new ApiError(response.status >= 500 ? 'Serviço indisponível. Tente novamente.' : typeof error?.message === 'string' ? error.message : `Não foi possível concluir a solicitação (${response.status}).`, response.status, typeof error?.code === 'string' ? error.code : 'ERRO_HTTP', response.status >= 500 ? [] : (Array.isArray(error?.details) ? error.details.filter((d): d is ApiErrorDetail => isObject(d) && typeof d.message === 'string') : []), bodyRequestId);
+    }
+    return response;
+  }
+
   async logout(): Promise<void> {
     if (this.loggingOut) return;
     this.loggingOut = true;

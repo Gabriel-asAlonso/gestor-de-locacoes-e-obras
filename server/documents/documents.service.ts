@@ -102,6 +102,22 @@ export async function validatePropertyImageUpload(file: File) {
   return { bytes, extension, mimeType: MIME_BY_EXTENSION[extension]!, name };
 }
 
+/** Validates a nota/recibo uploaded for AI extraction: image (JPG/PNG) or PDF, content-sniffed. */
+export async function validateFinancialDocumentUpload(file: File) {
+  const extension = extname(file.name).slice(1).toLowerCase();
+  if (!['jpg', 'jpeg', 'png', 'pdf'].includes(extension)) {
+    throw new ValidationError('Anexe uma imagem JPG ou PNG ou um PDF da nota ou recibo.');
+  }
+  if (!file.size || file.size > MAX_FILE_SIZE) {
+    throw new ValidationError('O arquivo deve ter entre 1 byte e 10 MB.');
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  validateFileContent(extension, file, bytes);
+  const name = file.name.replace(/[\u0000-\u001f\u007f/\\]/g, '_').trim().slice(0, 255);
+  if (!name) throw new ValidationError('Informe um nome de arquivo válido.');
+  return { bytes, extension, mimeType: MIME_BY_EXTENSION[extension]!, name };
+}
+
 async function assertProperty(id: string) {
   const [row] = await withRead((db) => db.select({ id: imoveis.id }).from(imoveis)
     .where(and(eq(imoveis.id, id), eq(imoveis.ativo, true))).limit(1));

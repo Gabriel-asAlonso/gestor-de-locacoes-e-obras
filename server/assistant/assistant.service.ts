@@ -9,6 +9,7 @@ import { findHelpArticles, HELP_ARTICLES } from './knowledge-base.ts';
 import type { PortfolioActionResult, PropertyActionResult } from './actions.service.ts';
 import type { RentalIncomeResult } from './reports.service.ts';
 import type { RentalIncomeDraft } from './reports.dto.ts';
+import type { CashflowReport, FinancialReport, PortfolioPositionReport, WorkCostReport } from './financial-reports.service.ts';
 import { providerIssueMessage, type ProviderIssue } from './provider-issues.ts';
 
 export interface AssistantAnswer {
@@ -33,6 +34,10 @@ export interface AssistantAnswer {
   };
   reportDraft?: RentalIncomeDraft | null;
   incomeReport?: RentalIncomeResult['incomeReport'];
+  financialReport?: FinancialReport | null;
+  cashflowReport?: CashflowReport | null;
+  portfolioPositionReport?: PortfolioPositionReport | null;
+  workCostReport?: WorkCostReport | null;
   operationProposal?: { token: string; title: string; fields: Array<{ label: string; value: string }> };
   keepPendingProposal?: boolean;
 }
@@ -80,9 +85,17 @@ export async function answerAssistant(
 }
 const escalationSelection = {
   id: assistente_solicitacoes.id, screen: assistente_solicitacoes.tela, question: assistente_solicitacoes.pergunta,
-  summary: assistente_solicitacoes.resumo, status: assistente_solicitacoes.situacao, readAt: assistente_solicitacoes.lida_em,
+  summary: assistente_solicitacoes.resumo, answer: assistente_solicitacoes.resposta,
+  status: assistente_solicitacoes.situacao, readAt: assistente_solicitacoes.lida_em,
   resolvedAt: assistente_solicitacoes.resolvida_em, createdAt: assistente_solicitacoes.created_at,
   requesterName: usuarios.nome,
+};
+
+const myEscalationSelection = {
+  id: assistente_solicitacoes.id, screen: assistente_solicitacoes.tela, question: assistente_solicitacoes.pergunta,
+  summary: assistente_solicitacoes.resumo, answer: assistente_solicitacoes.resposta,
+  status: assistente_solicitacoes.situacao, resolvedAt: assistente_solicitacoes.resolvida_em,
+  createdAt: assistente_solicitacoes.created_at,
 };
 
 export async function createEscalation(input: EscalationCreateInput, context: WriteContext) {
@@ -138,6 +151,31 @@ export async function changeEscalationStatus(id: string, status: 'em_andamento'|
     }).where(eq(assistente_solicitacoes.id,id));
   });
   return getEscalation(id);
+}
+
+export async function replyEscalation(id: string, resposta: string, context: WriteContext) {
+  await withTransaction({ ...context, reason: 'Resposta do Master enviada ao usuário' }, async (db,audit) => {
+    const [row] = await db.select({ status:assistente_solicitacoes.situacao,readAt:assistente_solicitacoes.lida_em }).from(assistente_solicitacoes).where(eq(assistente_solicitacoes.id,id)).limit(1);
+    if (!row) throw new NotFoundError('Solicitação de ajuda não encontrada.');
+    if (row.status==='resolvida') throw new ConflictError('Esta solicitação já foi resolvida.');
+    await db.update(assistente_solicitacoes).set({
+      resposta,
+      situacao:'resolvida',
+      lida_em:row.readAt ?? audit.updated_at,
+      lida_por:row.readAt ? undefined : audit.updated_by,
+      resolvida_em:audit.updated_at,
+      resolvida_por:audit.updated_by,
+      updated_at:audit.updated_at,updated_by:audit.updated_by!,
+    }).where(eq(assistente_solicitacoes.id,id));
+  });
+  return getEscalation(id);
+}
+
+export async function listMyEscalations(userId: string) {
+  const rows = await withRead(db => db.select(myEscalationSelection).from(assistente_solicitacoes)
+    .where(eq(assistente_solicitacoes.created_by,userId))
+    .orderBy(desc(assistente_solicitacoes.created_at),desc(assistente_solicitacoes.id)).limit(60));
+  return rows;
 }
 
 async function getEscalation(id: string) {

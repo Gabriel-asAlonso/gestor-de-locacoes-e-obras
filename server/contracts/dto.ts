@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { domains } from '../../db/domains.ts';
+import { propertyWithUnitsCreateSchema } from '../properties/dto.ts';
 
 const optionalText = (maximum: number) => z.string().trim().max(maximum).nullish().transform((value) => value || null);
 const dateString = z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data inválida (use AAAA-MM-DD).');
@@ -73,6 +74,17 @@ export const contractCreateSchema = contractCreateBaseSchema.extend({ alugueisPo
       context.addIssue({ code: 'custom', message: 'A soma dos aluguéis por unidade deve ser igual ao aluguel total do contrato.', path: ['alugueisPorUnidade'] });
     }
   });
+
+/** 3.2.3 — implantação completa: imóvel + unidades (schema de 3.2.2) mais os termos do contrato para um
+ * locatário já existente. O rateio do aluguel pelas unidades é calculado no servidor após criá-las. */
+export const propertyWithContractCreateSchema = propertyWithUnitsCreateSchema.extend({
+  locatarioId: z.string().uuid(),
+  inicio: dateString,
+  terminoPrevisto: dateString,
+  aluguelMensal: z.string().trim().regex(/^\d+(\.\d{1,2})?$/, 'Aluguel inválido.'),
+  diaVencimento: z.number().int().min(1).max(31),
+}).strict().refine((value) => value.terminoPrevisto >= value.inicio, { message: 'O término deve ser posterior ao início.', path: ['terminoPrevisto'] });
+export type PropertyWithContractCreateDto = z.infer<typeof propertyWithContractCreateSchema>;
 
 // Parties, units and composition are immutable once issued (an amendment is a future feature), so they are not accepted here.
 export const contractPatchSchema = contractTermsSchema.partial().extend({ alugueisPorUnidade: unitRentSchema.optional() }).strict().refine((value) => Object.keys(value).length > 0, { message: 'Informe ao menos um campo.' })

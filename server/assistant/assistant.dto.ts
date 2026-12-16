@@ -29,6 +29,18 @@ export const assistantChatSchema = z.object({
 export type AssistantChatInput = z.infer<typeof assistantChatSchema>;
 
 export const operationConfirmationSchema = z.object({ token: z.string().uuid() }).strict();
+
+/** Reviewed fields from an extracted nota/recibo, used to prepare a confirmable despesa. */
+export const documentExpenseSchema = z.object({
+  fornecedorId: z.string().uuid(),
+  categoriaId: z.string().uuid(),
+  descricao: z.string().trim().min(1).max(500),
+  valor: z.string().trim().regex(/^\d+(\.\d{1,2})?$/, 'Informe o valor no formato 0.00.'),
+  vencimento: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Informe o vencimento no formato AAAA-MM-DD.'),
+  competencia: z.string().trim().regex(/^\d{4}-\d{2}$/, 'Informe a competência no formato AAAA-MM.').optional(),
+  numeroDocumento: z.string().trim().max(100).optional(),
+}).strict();
+export type DocumentExpenseInput = z.infer<typeof documentExpenseSchema>;
 export const registrationFormSchema = z.strictObject({
   token: z.uuid(),
   data: z.record(z.string(), z.union([z.string().max(1500), z.number(), z.boolean()])),
@@ -43,3 +55,5 @@ export type EscalationCreateInput = z.infer<typeof escalationCreateSchema>;
 
 export const escalationIdSchema = z.object({ id: z.string().uuid() }).strict();
 export const escalationStatusSchema = z.object({ status: z.enum(['em_andamento','resolvida']) }).strict();
+export const escalationReplySchema = z.object({ resposta: z.string().trim().min(1).max(4000) }).strict();
+export type EscalationReplyInput = z.infer<typeof escalationReplySchema>;

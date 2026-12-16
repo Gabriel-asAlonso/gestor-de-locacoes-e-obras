@@ -1,13 +1,15 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
+import { streamSSE } from 'hono/streaming';
 import type { AppEnv } from '../common/types.ts';
 import { requireAuth } from '../auth/auth.middleware.ts';
 import { ok, created, collection } from '../common/http.ts';
 import { ForbiddenError, TooManyRequestsError } from '../common/errors.ts';
 import { readJson, readParams } from '../common/validation.ts';
 import { isMasterRole } from '../roles/roles.ts';
-import { assistantChatSchema, escalationCreateSchema, escalationIdSchema, escalationStatusSchema, operationConfirmationSchema, registrationFormSchema } from './assistant.dto.ts';
-import { answerAssistant, changeEscalationStatus, createEscalation, listEscalations, markEscalationRead, unreadEscalationCount } from './assistant.service.ts';
+import { assistantChatSchema, documentExpenseSchema, escalationCreateSchema, escalationIdSchema, escalationReplySchema, escalationStatusSchema, operationConfirmationSchema, registrationFormSchema, type AssistantChatInput } from './assistant.dto.ts';
+import { buildExpenseSuggestion, extractExpenseDocument } from './document-extraction.service.ts';
+import { answerAssistant, changeEscalationStatus, createEscalation, listEscalations, listMyEscalations, markEscalationRead, replyEscalation, unreadEscalationCount } from './assistant.service.ts';
 import { portfolioCreateActionSchema, propertyCreateActionSchema } from './actions.dto.ts';
 import { createProperty } from '../properties/properties.service.ts';
 import { createPortfolio } from '../portfolios/portfolios.service.ts';
@@ -18,9 +20,10 @@ import { readAssistantWorkbook } from './spreadsheet-workbook.ts';
 import { ValidationError } from '../common/errors.ts';
 import { verifyPortfolioCreateConfirmation, verifyPropertyCreateConfirmation } from './action-confirmation.ts';
 import { loadConfig } from '../config/env.ts';
-import { runOperationalAgent } from './operational-agent.ts';
+import { runOperationalAgent, type AgentProgress } from './operational-agent.ts';
 import { type AgentSession, type OperationalTools } from './operational-tools.ts';
 import { providerIssueMessage } from './provider-issues.ts';
+import { assistantMetrics } from './assistant-metrics.ts';
 import { createOpenAIClient } from './provider-client.ts';
 import { registrationWorkbook } from './tabular-registration.ts';
 import { inferRegistrationMapping } from './spreadsheet-mapping.ts';
@@ -62,23 +65,48 @@ export function createAssistantRoutes(tools: OperationalTools, dispatch: (reques
     };
   }
 
-  assistantRoutes.post('/chat',async c=>{
-    limitChat(c.get('user').id);
-    const input=await readJson(c,assistantChatSchema);
-    const session = sessionFor(c);
+  // Shared chat resolution used by the plain JSON route and the streaming route,
+  // so both answer identically; only the transport differs.
+  async function resolveChat(input: AssistantChatInput, session: AgentSession, signal: AbortSignal, onProgress?: AgentProgress) {
     const configured = Boolean(loadConfig().OPENAI_API_KEY);
-    const answer = configured ? await runOperationalAgent(input, session, tools, openAI, c.req.raw.signal) : null;
-    if (answer && !('providerIssue' in answer)) return ok(c, answer);
+    const answer = configured ? await runOperationalAgent(input, session, tools, openAI, signal, onProgress) : null;
+    if (answer && !('providerIssue' in answer)) return answer;
     if (input.pendingOperationToken && configured) {
-      return ok(c, {
+      return {
         answer: (answer ? providerIssueMessage(answer.providerIssue, answer.retryAt) : 'A IA ficou indisponível.') +
           ' A proposta continua disponível até o prazo de confirmação.',
         destination: null, sourceTitle: null, offerHumanHelp: false, keepPendingProposal: true,
-      });
+      } as const;
     }
-    return ok(c, await answerAssistant(input, session.permissions, {
+    return answerAssistant(input, session.permissions, {
       providerUnavailable: configured, providerIssue: answer?.providerIssue, providerRetryAt: answer?.retryAt,
-    }));
+    });
+  }
+
+  assistantRoutes.post('/chat',async c=>{
+    limitChat(c.get('user').id);
+    const input=await readJson(c,assistantChatSchema);
+    return ok(c, await resolveChat(input, sessionFor(c), c.req.raw.signal));
+  });
+
+  // Same answer as /chat, delivered over Server-Sent Events: `progress` events show
+  // what the agent is doing, a final `result` event carries the structured answer,
+  // and the client can cancel by aborting the request.
+  assistantRoutes.post('/chat/stream', async c => {
+    limitChat(c.get('user').id);
+    const input = await readJson(c, assistantChatSchema);
+    const session = sessionFor(c);
+    const signal = c.req.raw.signal;
+    return streamSSE(c, async stream => {
+      try {
+        const answer = await resolveChat(input, session, signal, step => stream.writeSSE({ event: 'progress', data: JSON.stringify(step) }));
+        if (signal.aborted) return;
+        await stream.writeSSE({ event: 'result', data: JSON.stringify(answer) });
+      } catch {
+        if (signal.aborted) return;
+        await stream.writeSSE({ event: 'error', data: JSON.stringify({ message: 'Não consegui concluir o atendimento agora. Tente novamente.' }) });
+      }
+    });
   });
 
   assistantRoutes.post('/operations/confirm', async c => {
@@ -122,6 +150,46 @@ export function createAssistantRoutes(tools: OperationalTools, dispatch: (reques
       const { token } = await readJson(c, operationConfirmationSchema);
       return ok(c, tools.cancelPropertyImage(token, sessionFor(c)));
     });
+
+  // 3.1 — análise de nota/recibo com visão: anexa, extrai, revisa e vira proposta de despesa confirmável.
+  assistantRoutes.post('/documents/stage', requirePermission(PERMISSIONS.DESPESAS_CRIAR), async c => {
+    limitImage(c.get('user').id);
+    const { arquivo } = await c.req.parseBody();
+    if (!(arquivo instanceof File)) throw new ValidationError('Selecione uma imagem (JPG/PNG) ou PDF da nota ou recibo.');
+    return created(c, await tools.stageFinancialDocument(arquivo, sessionFor(c)));
+  });
+
+  assistantRoutes.post('/documents/extract', requirePermission(PERMISSIONS.DESPESAS_CRIAR), async c => {
+    const session = sessionFor(c);
+    limitImage(session.userId);
+    const { token } = await readJson(c, operationConfirmationSchema);
+    const config = loadConfig();
+    if (!config.OPENAI_API_KEY) {
+      return ok(c, { ok: false, message: 'A análise de documentos por IA ainda não está configurada neste servidor.' });
+    }
+    const document = tools.readFinancialDocument(token, session);
+    const result = await extractExpenseDocument(openAI, config.OPENAI_MODEL, config.OPENAI_API_KEY, document, c.req.raw.signal);
+    if (!result) return ok(c, { ok: false, message: 'Não consegui ler os dados deste documento. Tente uma imagem mais nítida ou lance a despesa manualmente.' });
+    if ('providerIssue' in result) return ok(c, { ok: false, message: providerIssueMessage(result.providerIssue, result.retryAt) });
+    const suggestion = await buildExpenseSuggestion(result.extraction, session.permissions);
+    return ok(c, { ok: true, extraction: result.extraction, ...suggestion });
+  });
+
+  assistantRoutes.post('/documents/prepare', requirePermission(PERMISSIONS.DESPESAS_CRIAR), async c => {
+    const input = await readJson(c, documentExpenseSchema);
+    const body = {
+      fornecedorId: input.fornecedorId, categoriaId: input.categoriaId, descricao: input.descricao,
+      valor: input.valor, vencimento: input.vencimento,
+      ...(input.competencia ? { competencia: input.competencia } : {}),
+      ...(input.numeroDocumento ? { numeroDocumento: input.numeroDocumento } : {}),
+    };
+    return ok(c, tools.prepareExpense(body, sessionFor(c)));
+  });
+
+  assistantRoutes.post('/documents/cancel', requirePermission(PERMISSIONS.DESPESAS_CRIAR), async c => {
+    const { token } = await readJson(c, operationConfirmationSchema);
+    return ok(c, tools.cancelFinancialDocument(token, sessionFor(c)));
+  });
 
   assistantRoutes.get('/templates/:resource', async c => {
     const registration = tools.tabular.require(c.req.param('resource'), sessionFor(c));
@@ -268,9 +336,18 @@ export function createAssistantRoutes(tools: OperationalTools, dispatch: (reques
     return created(c,await createEscalation(input,{actorId:c.get('user').id}));
   });
 
+  assistantRoutes.get('/metrics',c=>{
+    requireMaster(c);
+    return ok(c,assistantMetrics());
+  });
+
   assistantRoutes.get('/escalations/unread-count',async c=>{
     requireMaster(c);
     return ok(c,{count:await unreadEscalationCount()});
+  });
+
+  assistantRoutes.get('/escalations/mine',async c=>{
+    return collection(c,await listMyEscalations(c.get('user').id));
   });
 
   assistantRoutes.get('/escalations',async c=>{
@@ -289,6 +366,13 @@ export function createAssistantRoutes(tools: OperationalTools, dispatch: (reques
     const {id}=readParams(c,escalationIdSchema);
     const {status}=await readJson(c,escalationStatusSchema);
     return ok(c,await changeEscalationStatus(id,status,{actorId:c.get('user').id}));
+  });
+
+  assistantRoutes.post('/escalations/:id/reply',async c=>{
+    requireMaster(c);
+    const {id}=readParams(c,escalationIdSchema);
+    const {resposta}=await readJson(c,escalationReplySchema);
+    return ok(c,await replyEscalation(id,resposta,{actorId:c.get('user').id}));
   });
 
   return assistantRoutes;

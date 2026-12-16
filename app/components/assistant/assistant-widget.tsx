@@ -18,6 +18,33 @@ type StagedPropertyImage = {
   token: string; fileName: string; mimeType: string; size: number; previewUrl: string;
 };
 type SpreadsheetUpload = 'auto' | 'properties' | { resource: string; mode: 'create' | 'update'; context?: string };
+type ExpenseExtraction = {
+  tipoDocumento: string; fornecedorNome: string | null; valor: string | null; vencimento: string | null;
+  competencia: string | null; descricao: string | null; numeroDocumento: string | null;
+  confianca: 'alta' | 'media' | 'baixa'; observacoes: string | null;
+};
+type ExpenseSuggestion = {
+  fornecedorId: string | null; categoriaId: string | null; descricao: string;
+  valor: string; vencimento: string; competencia: string; numeroDocumento: string;
+};
+type ExpenseReviewData = {
+  fileName: string; confianca: 'alta' | 'media' | 'baixa';
+  fornecedor: { id: string; nome: string } | null;
+  fornecedores: Array<{ id: string; nome: string }>;
+  categorias: Array<{ id: string; nome: string }>;
+  suggestion: ExpenseSuggestion;
+};
+type ExtractResponse = {
+  ok: boolean; message?: string; extraction?: ExpenseExtraction;
+  fornecedor?: { id: string; nome: string } | null;
+  fornecedores?: Array<{ id: string; nome: string }>;
+  categorias?: Array<{ id: string; nome: string }>;
+  suggestion?: ExpenseSuggestion;
+};
+type ExpensePrepareInput = {
+  fornecedorId: string; categoriaId: string; descricao: string; valor: string;
+  vencimento: string; competencia?: string; numeroDocumento?: string;
+};
 type RegistrationForm = {
   token: string;
   title: string;
@@ -49,10 +76,12 @@ type AssistantMessage = {
   imagePreviewUrl?: string;
   imageFileName?: string;
   question?: string;
+  steps?: string[];
   destination?: Destination | null;
   sourceTitle?: string | null;
   offerHumanHelp?: boolean;
   escalationSent?: boolean;
+  teamReply?: boolean;
   actionDraft?: PropertyActionDraft | null;
   actionProposal?: PropertyCreateProposal | null;
   operationProposal?: OperationProposal | null;
@@ -66,6 +95,11 @@ type AssistantMessage = {
   registrationForm?: RegistrationForm;
   registrationPreview?: RegistrationPreview;
   incomeReport?: RentalIncomeReport | null;
+  financialReport?: FinancialReport | null;
+  cashflowReport?: CashflowReport | null;
+  portfolioPositionReport?: PortfolioPositionReport | null;
+  workCostReport?: WorkCostReport | null;
+  expenseReview?: ExpenseReviewData | null;
   spreadsheetPreview?: SpreadsheetImportPreview | null;
   propertyImportPreview?: PropertyBatchImportPreview | null;
   propertyImportStatus?: 'completed';
@@ -97,6 +131,24 @@ type RentalIncomeReport = {
   propertyName: string; startMonth: string; endMonth: string; rentBilled: string;
   receiptsOnPropertyCharges: string; rentDirectlyAllocated: string; chargeCount: number; receiptCount: number;
   monthly: Array<{ month: string; rentBilled: string; receipts: string; rentDirectlyAllocated: string }>;
+};
+type FinancialReport = {
+  kind: 'recebiveis' | 'pagaveis'; title: string; reference: string;
+  total: string; overdue: string; dueSoon: string; count: number; overdueCount: number;
+  top: Array<{ codigo: string; descricao: string; parte: string; vencimento: string; saldo: string; status: string }>;
+};
+type CashflowReport = {
+  startMonth: string; endMonth: string; inflow: string; outflow: string; net: string;
+  receiptCount: number; paymentCount: number;
+  monthly: Array<{ month: string; inflow: string; outflow: string; net: string }>;
+};
+type PortfolioPositionReport = {
+  reference: string; total: string; overdue: string; count: number;
+  portfolios: Array<{ carteira: string; total: string; overdue: string; dueSoon: string; count: number }>;
+};
+type WorkCostReport = {
+  workTitle: string; equipeCusto: string; contratado: string; pago: string; pendente: string;
+  aportesRecebidos: string; ajustesLiquidos: string; caixaDisponivel: string;
 };
 type SpreadsheetImportPreview = {
   previewHash: string; fileName: string; fileSize: number; selectedWorkTitle: string; detectedWorkTitle: string;
@@ -134,11 +186,89 @@ type ChatResult = {
   registrationForm?: RegistrationForm;
   reportDraft?: RentalIncomeDraft | null;
   incomeReport?: RentalIncomeReport | null;
+  financialReport?: FinancialReport | null;
+  cashflowReport?: CashflowReport | null;
+  portfolioPositionReport?: PortfolioPositionReport | null;
+  workCostReport?: WorkCostReport | null;
   propertyImageProposal?: PropertyImageProposal;
 };
-type Props = { screen: string; module: string; permissions: readonly string[]; onNavigate: (destination: Destination) => void };
+type Props = { screen: string; module: string; permissions: readonly string[]; userId: string; onNavigate: (destination: Destination) => void };
 
 const newId = () => typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+
+const WELCOME_CONTENT = 'Olá! Sou o assistente do sistema. Posso consultar seus dados, preparar cadastros e alterações para você revisar, gerar relatórios e analisar planilhas. A conversa e os dados necessários para responder podem ser processados por um serviço de IA externo.';
+const makeWelcome = (): AssistantMessage => ({ id: 'welcome', role: 'assistant', content: WELCOME_CONTENT });
+const CONVERSATION_LIMIT = 50;
+const conversationKey = (userId: string) => `assistente:conversa:${userId}`;
+const repliesSeenKey = (userId: string) => `assistente:respostas-vistas:${userId}`;
+
+type MyEscalation = { id: string; question: string; answer: string | null; status: string };
+
+function loadSeenReplies(userId: string): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.sessionStorage.getItem(repliesSeenKey(userId));
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []);
+  } catch { return new Set(); }
+}
+
+/** Keeps only the final, serializable parts of a message. Pending proposals, uploads and blob previews
+ * carry tokens/object URLs that do not survive a reload, so they are dropped from what we persist. */
+function toStoredMessage(message: AssistantMessage): AssistantMessage {
+  const {
+    imagePreviewUrl, operationProposal, actionDraft, actionProposal, portfolioActionDraft, portfolioActionProposal,
+    propertyTemplateRequested, registrationTemplate, spreadsheetUpdate, propertyImageProposal, registrationForm,
+    registrationPreview, spreadsheetPreview, propertyImportPreview, expenseReview, ...rest
+  } = message;
+  return rest;
+}
+
+/** Restores a saved conversation for this tab session, validating the untrusted stored shape. */
+function loadConversation(userId: string): AssistantMessage[] | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(conversationKey(userId));
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    const messages = parsed.filter((message): message is AssistantMessage =>
+      Boolean(message) && typeof message === 'object'
+      && typeof (message as AssistantMessage).id === 'string'
+      && ((message as AssistantMessage).role === 'user' || (message as AssistantMessage).role === 'assistant')
+      && typeof (message as AssistantMessage).content === 'string');
+    return messages.length ? messages : null;
+  } catch { return null; }
+}
+
+/** Reads a Server-Sent Events body frame by frame, calling back with each event name and parsed data. */
+async function readEventStream(response: Response, onEvent: (event: string, data: unknown) => void) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('O assistente não retornou conteúdo.');
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let boundary: number;
+    while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+      const frame = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      let event = 'message';
+      const data: string[] = [];
+      for (const line of frame.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim();
+        else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+      }
+      if (!data.length) continue;
+      const text = data.join('\n');
+      let parsed: unknown = text;
+      try { parsed = JSON.parse(text); } catch { /* keep raw text */ }
+      onEvent(event, parsed);
+    }
+  }
+}
 
 function RegistrationFields({ form, disabled, onReview }: {
   form: RegistrationForm;
@@ -169,6 +299,50 @@ function RegistrationFields({ form, disabled, onReview }: {
   </form>;
 }
 
+function ExpenseReviewForm({ review, disabled, onPrepare }: {
+  review: ExpenseReviewData;
+  disabled: boolean;
+  onPrepare: (data: ExpensePrepareInput) => void;
+}) {
+  const suggestion = review.suggestion;
+  const canSubmit = review.fornecedores.length > 0 && review.categorias.length > 0;
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const filled = new FormData(event.currentTarget);
+    const value = (key: string) => String(filled.get(key) ?? '').trim();
+    onPrepare({
+      fornecedorId: value('fornecedorId'), categoriaId: value('categoriaId'), descricao: value('descricao'),
+      valor: value('valor'), vencimento: value('vencimento'),
+      competencia: value('competencia') || undefined, numeroDocumento: value('numeroDocumento') || undefined,
+    });
+  }
+  return <form className="assistant-action-proposal assistant-registration-form assistant-expense-review" aria-label="Revisar despesa extraída da nota" onSubmit={submit}>
+    <strong>Dados extraídos de {review.fileName}</strong>
+    <span className={`assistant-confianca assistant-confianca-${review.confianca}`}>Confiança da leitura: {review.confianca}</span>
+    <p className="assistant-expense-note">Revise e ajuste os campos. Nada será lançado até você confirmar.</p>
+    <label><span>Fornecedor</span>
+      <select name="fornecedorId" required defaultValue={suggestion.fornecedorId ?? ''} disabled={disabled}>
+        <option value="">Selecione</option>
+        {review.fornecedores.map(supplier => <option key={supplier.id} value={supplier.id}>{supplier.nome}</option>)}
+      </select>
+    </label>
+    {review.fornecedores.length > 0 && !review.fornecedor && <small>Não encontrei um fornecedor com esse nome{review.suggestion ? '' : ''}. Escolha o correto na lista.</small>}
+    <label><span>Categoria</span>
+      <select name="categoriaId" required defaultValue={suggestion.categoriaId ?? ''} disabled={disabled}>
+        <option value="">Selecione</option>
+        {review.categorias.map(category => <option key={category.id} value={category.id}>{category.nome}</option>)}
+      </select>
+    </label>
+    <label><span>Descrição</span><input name="descricao" maxLength={500} required defaultValue={suggestion.descricao} disabled={disabled} /></label>
+    <label><span>Valor (R$)</span><input name="valor" required inputMode="decimal" placeholder="0.00" pattern="\d+([.]\d{1,2})?" defaultValue={suggestion.valor} disabled={disabled} /></label>
+    <label><span>Vencimento</span><input name="vencimento" type="date" required defaultValue={suggestion.vencimento} disabled={disabled} /></label>
+    <label><span>Competência (opcional)</span><input name="competencia" placeholder="AAAA-MM" pattern="\d{4}-\d{2}" defaultValue={suggestion.competencia} disabled={disabled} /></label>
+    <input type="hidden" name="numeroDocumento" defaultValue={suggestion.numeroDocumento} />
+    {!canSubmit && <p className="assistant-import-blocked">Para lançar pela nota, é preciso ter fornecedores e categorias cadastrados e permissão para consultá-los. Cadastre-os e tente novamente.</p>}
+    <div><button type="submit" className="assistant-confirm-button" disabled={disabled || !canSubmit}>{disabled ? <LoaderCircle className="assistant-spin" aria-hidden="true" /> : 'Preparar lançamento'}</button></div>
+  </form>;
+}
+
 function downloadImportCsv(rows: string[][], fileName: string) {
   const quote = (value: string) => {
     const safe = /^[=+\-@]/.test(value) ? "'" + value : value;
@@ -194,11 +368,12 @@ function ImportIssues({ errors }: { errors: RegistrationError[] }) {
   </details>;
 }
 
-export function AssistantWidget({ screen, module, permissions, onNavigate }: Props) {
+export function AssistantWidget({ screen, module, permissions, userId, onNavigate }: Props) {
   const [open,setOpen]=useState(false);
-  const [messages,setMessages]=useState<AssistantMessage[]>([{id:'welcome',role:'assistant',content:'Olá! Posso tirar dúvidas, consultar dados e preparar cadastros ou alterações para você revisar. A conversa e os dados necessários para responder podem ser processados por um serviço de IA externo.'}]);
+  const [messages,setMessages]=useState<AssistantMessage[]>(()=>loadConversation(userId)??[makeWelcome()]);
   const [draft,setDraft]=useState('');
   const [busy,setBusy]=useState(false);
+  const [progress,setProgress]=useState<string|null>(null);
   const [error,setError]=useState('');
   const [confirming,setConfirming]=useState<AssistantMessage|null>(null);
   const [confirmationSummary,setConfirmationSummary]=useState('');
@@ -213,16 +388,29 @@ export function AssistantWidget({ screen, module, permissions, onNavigate }: Pro
   const [importingMessageId,setImportingMessageId]=useState<string|null>(null);
   const [executingActionId,setExecutingActionId]=useState<string|null>(null);
   const canAttachPropertyImage=permissions.includes('imoveis:ler')&&permissions.includes('imoveis:editar');
+  const canAnalyzeDocuments=permissions.includes('despesas:criar');
   const messagesRef=useRef<HTMLDivElement>(null);
   const inputRef=useRef<HTMLTextAreaElement>(null);
   const launcherRef=useRef<HTMLButtonElement>(null);
   const spreadsheetInputRef=useRef<HTMLInputElement>(null);
   const imageInputRef=useRef<HTMLInputElement>(null);
+  const documentInputRef=useRef<HTMLInputElement>(null);
   const imagePreviewsRef=useRef(new Set<string>());
+  const abortRef=useRef<AbortController|null>(null);
   const uploadModeRef=useRef<SpreadsheetUpload>('auto');
   const wasOpen=useRef(false);
+  const seenRepliesRef=useRef<Set<string>>(loadSeenReplies(userId));
 
   useEffect(()=>()=>{for(const url of imagePreviewsRef.current)URL.revokeObjectURL(url);imagePreviewsRef.current.clear();},[]);
+
+  useEffect(()=>{
+    if(typeof window==='undefined')return;
+    try{
+      const onlyWelcome=messages.length===1&&messages[0]?.id==='welcome';
+      if(onlyWelcome)window.sessionStorage.removeItem(conversationKey(userId));
+      else window.sessionStorage.setItem(conversationKey(userId),JSON.stringify(messages.slice(-CONVERSATION_LIMIT).map(toStoredMessage)));
+    }catch{/* armazenamento cheio ou desativado: a conversa segue só em memória */}
+  },[messages,userId]);
 
   useEffect(()=>{ if(open) messagesRef.current?.scrollTo({top:messagesRef.current.scrollHeight,behavior:'smooth'}); },[messages,open,busy,confirming]);
   useEffect(()=>{
@@ -237,6 +425,30 @@ export function AssistantWidget({ screen, module, permissions, onNavigate }: Pro
     document.addEventListener('keydown',onKey);
     return()=>document.removeEventListener('keydown',onKey);
   },[open]);
+  useEffect(()=>{
+    if(!open)return;
+    let active=true;
+    async function syncReplies(){
+      try{
+        const mine=await apiClient.request<{data:MyEscalation[]}>('/assistant/escalations/mine');
+        if(!active)return;
+        const seen=seenRepliesRef.current;
+        const fresh=mine.data.filter(item=>item.status==='resolvida'&&item.answer&&!seen.has(item.id));
+        if(!fresh.length)return;
+        for(const item of fresh)seen.add(item.id);
+        try{window.sessionStorage.setItem(repliesSeenKey(userId),JSON.stringify([...seen]));}catch{/* armazenamento indisponível */}
+        setMessages(current=>{
+          const existing=new Set(current.map(message=>message.id));
+          const additions=fresh.filter(item=>!existing.has(`resposta:${item.id}`))
+            .map(item=>({id:`resposta:${item.id}`,role:'assistant' as const,content:item.answer as string,question:item.question,teamReply:true}));
+          return additions.length?[...current,...additions]:current;
+        });
+      }catch{/* consulta de respostas falhou: tenta de novo no próximo ciclo */}
+    }
+    void syncReplies();
+    const timer=window.setInterval(()=>void syncReplies(),30_000);
+    return()=>{active=false;window.clearInterval(timer);};
+  },[open,userId]);
 
   async function sendQuestion(value: string) {
     const question=value.trim()||(stagedImage?'Quero anexar esta imagem a um imóvel.':'');
@@ -264,7 +476,25 @@ export function AssistantWidget({ screen, module, permissions, onNavigate }: Pro
         })),
         ...(preview.result?.done ? { result: { created: preview.result.created, updated: preview.result.updated, failed: preview.result.failed } } : {}),
       } : undefined;
-      const response=await apiClient.request<ChatResult>('/assistant/chat',{method:'POST',timeoutMs:40_000,body:JSON.stringify({question,screen,history,actionDraft,portfolioActionDraft,reportDraft,pendingOperationToken:pending?.operationProposal?.token,imageAttachmentToken:imageToken,spreadsheetContext})});
+      const controller=new AbortController();
+      abortRef.current=controller;
+      setProgress('Conectando ao assistente…');
+      const stream=await apiClient.requestStream('/assistant/chat/stream',{method:'POST',signal:controller.signal,body:JSON.stringify({question,screen,history,actionDraft,portfolioActionDraft,reportDraft,pendingOperationToken:pending?.operationProposal?.token,imageAttachmentToken:imageToken,spreadsheetContext})});
+      let received: ChatResult|null=null;
+      const steps: string[]=[];
+      await readEventStream(stream,(event,data)=>{
+        if(event==='progress'){
+          if(data&&typeof data==='object'){
+            const step=data as {label?:unknown;detail?:unknown};
+            if(typeof step.label==='string') setProgress(step.label);
+            if(typeof step.detail==='string'&&!steps.includes(step.detail)) steps.push(step.detail);
+          }
+        }
+        else if(event==='result') received=data as ChatResult;
+        else if(event==='error') throw new Error(data&&typeof data==='object'&&'message' in data?String((data as {message:unknown}).message):'Falha no atendimento.');
+      });
+      if(!received) throw new Error('O assistente não retornou uma resposta.');
+      const response=received as ChatResult;
       setActionDraft(response.actionDraft??null);
       setPortfolioActionDraft(response.portfolioActionDraft??null);
       setReportDraft(response.reportDraft??null);
@@ -274,13 +504,17 @@ export function AssistantWidget({ screen, module, permissions, onNavigate }: Pro
           : message.propertyImageProposal && !['completed','cancelled','replaced'].includes(message.propertyImageStatus??'') && response.propertyImageProposal
             ? { ...message, propertyImageStatus: 'replaced' as const }
             : message),
-        {id:newId(),role:'assistant',content:response.answer,question,imagePreviewUrl:response.propertyImageProposal?imagePreviewUrl:undefined,imageFileName:response.propertyImageProposal?.fileName,destination:response.destination,sourceTitle:response.sourceTitle,offerHumanHelp:response.offerHumanHelp,actionDraft:response.actionDraft??null,actionProposal:response.actionProposal??null,portfolioActionDraft:response.portfolioActionDraft??null,portfolioActionProposal:response.portfolioActionProposal??null,propertyTemplateRequested:response.propertyTemplateRequested??false,registrationTemplate:response.registrationTemplate,spreadsheetUpdate:response.spreadsheetUpdate,propertyImageProposal:response.propertyImageProposal,registrationForm:response.registrationForm,incomeReport:response.incomeReport??null,operationProposal:response.operationProposal??null},
+        {id:newId(),role:'assistant',content:response.answer,question,steps:steps.length?steps:undefined,imagePreviewUrl:response.propertyImageProposal?imagePreviewUrl:undefined,imageFileName:response.propertyImageProposal?.fileName,destination:response.destination,sourceTitle:response.sourceTitle,offerHumanHelp:response.offerHumanHelp,actionDraft:response.actionDraft??null,actionProposal:response.actionProposal??null,portfolioActionDraft:response.portfolioActionDraft??null,portfolioActionProposal:response.portfolioActionProposal??null,propertyTemplateRequested:response.propertyTemplateRequested??false,registrationTemplate:response.registrationTemplate,spreadsheetUpdate:response.spreadsheetUpdate,propertyImageProposal:response.propertyImageProposal,registrationForm:response.registrationForm,incomeReport:response.incomeReport??null,financialReport:response.financialReport??null,cashflowReport:response.cashflowReport??null,portfolioPositionReport:response.portfolioPositionReport??null,workCostReport:response.workCostReport??null,operationProposal:response.operationProposal??null},
       ]);
       if(response.propertyImageProposal)setStagedImage(null);
     } catch (cause) {
-      setMessages(current=>[...current,{id:newId(),role:'assistant',content:'Não consegui consultar a ajuda agora. Você pode tentar novamente ou pedir ajuda à equipe.',question,offerHumanHelp:true}]);
-      setError(cause instanceof Error?cause.message:'Não foi possível conectar ao assistente.');
-    } finally { setBusy(false); }
+      if (abortRef.current?.signal.aborted) {
+        setMessages(current=>[...current,{id:newId(),role:'assistant',content:'Consulta interrompida. Você pode perguntar de novo quando quiser.',question}]);
+      } else {
+        setMessages(current=>[...current,{id:newId(),role:'assistant',content:'Não consegui consultar a ajuda agora. Você pode tentar novamente ou pedir ajuda à equipe.',question,offerHumanHelp:true}]);
+        setError(cause instanceof Error?cause.message:'Não foi possível conectar ao assistente.');
+      }
+    } finally { setBusy(false); setProgress(null); abortRef.current=null; }
   }
 
   async function stagePropertyImage(file: File) {
@@ -351,6 +585,36 @@ export function AssistantWidget({ screen, module, permissions, onNavigate }: Pro
     } finally {
       setExecutingActionId(null);
     }
+  }
+
+  async function analyzeDocument(file: File) {
+    if(busy||importingMessageId)return;
+    setError('');setBusy(true);setProgress('Enviando o documento…');
+    try {
+      const form=new FormData();form.append('arquivo',file);
+      const staged=await apiClient.request<{token:string;fileName:string}>('/assistant/documents/stage',{method:'POST',timeoutMs:30_000,body:form});
+      setProgress('Lendo a nota com IA…');
+      const result=await apiClient.request<ExtractResponse>('/assistant/documents/extract',{method:'POST',timeoutMs:60_000,body:JSON.stringify({token:staged.token})});
+      const userMessage:AssistantMessage={id:newId(),role:'user',content:`Enviei a nota ${file.name}.`};
+      if(!result.ok||!result.extraction||!result.suggestion){
+        setMessages(current=>[...current,userMessage,{id:newId(),role:'assistant',content:result.message??'Não consegui ler os dados deste documento. Tente uma imagem mais nítida ou lance a despesa manualmente.'}]);
+        return;
+      }
+      const review:ExpenseReviewData={fileName:staged.fileName??file.name,confianca:result.extraction.confianca,fornecedor:result.fornecedor??null,fornecedores:result.fornecedores??[],categorias:result.categorias??[],suggestion:result.suggestion};
+      setMessages(current=>[...current,userMessage,{id:newId(),role:'assistant',content:'Li os dados da nota. Confira e ajuste antes de lançar — nada foi salvo ainda.',expenseReview:review}]);
+    } catch(cause) {
+      setError(cause instanceof Error?cause.message:'Não consegui analisar o documento.');
+    } finally { setBusy(false);setProgress(null); }
+  }
+
+  async function prepareExpenseFromReview(message: AssistantMessage, data: ExpensePrepareInput) {
+    if(!message.expenseReview||busy||executingActionId)return;
+    setExecutingActionId(message.id);setError('');
+    try {
+      const result=await apiClient.request<{operationProposal:OperationProposal;answer:string}>('/assistant/documents/prepare',{method:'POST',body:JSON.stringify(data)});
+      setMessages(current=>current.map(item=>item.id===message.id?{...item,content:result.answer,expenseReview:null,operationProposal:result.operationProposal}:item));
+    } catch(cause) { setError(cause instanceof Error?cause.message:'Não consegui preparar a despesa. Confira os campos.'); }
+    finally { setExecutingActionId(null); }
   }
 
   async function confirmPropertyAction(message: AssistantMessage) {
@@ -600,24 +864,37 @@ export function AssistantWidget({ screen, module, permissions, onNavigate }: Pro
     setConfirmationScreen(screen);setConfirmationSummary(summary);setConfirming(message);
   }
 
+  function clearConversation() {
+    if(busy||executingActionId||importingMessageId)return;
+    abortRef.current?.abort();
+    setMessages([makeWelcome()]);
+    setActionDraft(null);setPortfolioActionDraft(null);setReportDraft(null);
+    setConfirming(null);setConfirmationSummary('');setConfirmationScreen('');setError('');
+    inputRef.current?.focus();
+  }
+
   const submit=(event:FormEvent<HTMLFormElement>)=>{event.preventDefault();void sendQuestion(draft);};
-  const quickQuestions=['Como cadastro um contrato?','Onde registro um recebimento?','Como exporto um relatório?'];
+  const quickQuestions=['Quantos imóveis e locatários tenho?','Prepare o cadastro de um locatário','Gere o relatório de aluguel de um imóvel'];
 
   return <div className="assistant-widget">
-    {open&&<section id="assistant-panel" className="assistant-panel" role="region" aria-label="Assistente de ajuda">
+    {open&&<section id="assistant-panel" className="assistant-panel" role="region" aria-label="Assistente do sistema">
       <header className="assistant-panel-heading">
         <span className="assistant-heading-icon"><CircleHelp aria-hidden="true" /></span>
-        <div><strong>Ajuda do sistema</strong><small>Estou na tela: {screen}</small></div>
+        <div><strong>Assistente do sistema</strong><small>Estou na tela: {screen}</small></div>
+        {!(messages.length===1&&messages[0]?.id==='welcome')&&<button type="button" className="assistant-clear" disabled={busy||Boolean(executingActionId)||Boolean(importingMessageId)} onClick={clearConversation} aria-label="Limpar conversa">Limpar</button>}
         <button type="button" className="assistant-close" onClick={()=>setOpen(false)} aria-label="Fechar assistente"><X aria-hidden="true" /></button>
       </header>
       <div className="assistant-context-note"><span className="assistant-context-dot" />Contexto atual: {module} · {screen}</div>
       <div className="assistant-messages" ref={messagesRef} aria-live="polite" aria-relevant="additions text">
         {messages.length===1&&<div className="assistant-quick-questions" aria-label="Perguntas frequentes">{quickQuestions.map(question=><button key={question} type="button" disabled={busy||Boolean(confirming)} onClick={()=>void sendQuestion(question)}>{question}<ArrowUpRight aria-hidden="true" /></button>)}</div>}
-        {messages.map(message=><article key={message.id} className={`assistant-message assistant-message-${message.role}`}>
+        {messages.map(message=><article key={message.id} className={`assistant-message assistant-message-${message.role}${message.teamReply?' assistant-message-team-reply':''}`}>
+          {message.teamReply&&<small className="assistant-team-reply-label"><Check aria-hidden="true" />A equipe respondeu{message.question?` · "${message.question.length>80?`${message.question.slice(0,80)}…`:message.question}"`:''}</small>}
           <p>{message.content}</p>
           {message.imagePreviewUrl&&<img className="assistant-image-preview" src={message.imagePreviewUrl} alt={message.imageFileName?`Prévia de ${message.imageFileName}`:'Prévia da imagem anexada'} />}
           {message.role==='assistant'&&message.sourceTitle&&<small className="assistant-source">Orientação: {message.sourceTitle}</small>}
+          {message.role==='assistant'&&message.steps&&message.steps.length>0&&<details className="assistant-steps"><summary>O que eu fiz · {message.steps.length} {message.steps.length===1?'etapa':'etapas'}</summary><ul>{message.steps.map((step,index)=><li key={index}>{step}</li>)}</ul></details>}
           {message.registrationForm&&<RegistrationFields form={message.registrationForm} disabled={busy||Boolean(executingActionId)} onReview={data=>void prepareRegistration(message,data)} />}
+          {message.expenseReview&&!message.operationProposal&&<ExpenseReviewForm review={message.expenseReview} disabled={busy||Boolean(executingActionId)} onPrepare={data=>void prepareExpenseFromReview(message,data)} />}
           {message.propertyImageProposal&&message.propertyImageStatus!=='replaced'&&<div className="assistant-action-proposal assistant-image-proposal" role="group" aria-label="Confirmar imagem do imóvel">
             <strong>Confira o destino da imagem</strong>
             <p>Vou anexar <b>{message.propertyImageProposal.fileName}</b> ao imóvel <b>{message.propertyImageProposal.propertyName}</b>, em {message.propertyImageProposal.propertyAddress}.</p>
@@ -685,6 +962,28 @@ export function AssistantWidget({ screen, module, permissions, onNavigate }: Pro
             {message.incomeReport.monthly.length>0&&<details className="assistant-report-monthly"><summary>Ver detalhamento mês a mês</summary><div><table><thead><tr><th>Mês</th><th>Aluguel cobrado</th><th>Recebido</th><th>Aluguel identificado</th></tr></thead><tbody>{message.incomeReport.monthly.map(row=><tr key={row.month}><th scope="row">{row.month.slice(5)}/{row.month.slice(0,4)}</th><td>R$ {Number(row.rentBilled).toLocaleString('pt-BR',{minimumFractionDigits:2})}</td><td>R$ {Number(row.receipts).toLocaleString('pt-BR',{minimumFractionDigits:2})}</td><td>R$ {Number(row.rentDirectlyAllocated).toLocaleString('pt-BR',{minimumFractionDigits:2})}</td></tr>)}</tbody></table></div></details>}
             <small>{message.incomeReport.chargeCount} cobranças por competência · {message.incomeReport.receiptCount} recebimentos por data. Valores estornados são descontados.</small>
           </section>}
+          {message.role==='assistant'&&message.financialReport&&<section className="assistant-report" aria-label="Resumo de valores em aberto">
+            <h3>{message.financialReport.title}</h3>
+            <dl><div><dt>Total em aberto</dt><dd>R$ {Number(message.financialReport.total).toLocaleString('pt-BR',{minimumFractionDigits:2})}</dd></div><div><dt>Vencido</dt><dd>R$ {Number(message.financialReport.overdue).toLocaleString('pt-BR',{minimumFractionDigits:2})}</dd></div><div><dt>A vencer</dt><dd>R$ {Number(message.financialReport.dueSoon).toLocaleString('pt-BR',{minimumFractionDigits:2})}</dd></div></dl>
+            {message.financialReport.top.length>0&&<details className="assistant-report-monthly"><summary>Ver maiores saldos ({message.financialReport.count.toLocaleString('pt-BR')} em aberto)</summary><div><table><thead><tr><th>{message.financialReport.kind==='recebiveis'?'Locatário / imóvel':'Fornecedor / descrição'}</th><th>Vencimento</th><th>Saldo</th><th>Situação</th></tr></thead><tbody>{message.financialReport.top.map(row=><tr key={row.codigo}><th scope="row">{message.financialReport!.kind==='recebiveis'?row.descricao:`${row.parte} · ${row.descricao}`}</th><td>{new Date(`${row.vencimento}T12:00:00Z`).toLocaleDateString('pt-BR',{timeZone:'UTC'})}</td><td>R$ {Number(row.saldo).toLocaleString('pt-BR',{minimumFractionDigits:2})}</td><td>{row.status}</td></tr>)}</tbody></table></div></details>}
+            <small>{message.financialReport.overdueCount.toLocaleString('pt-BR')} {message.financialReport.kind==='recebiveis'?'com parcela vencida':'vencidas'} · referência {new Date(`${message.financialReport.reference}T12:00:00Z`).toLocaleDateString('pt-BR',{timeZone:'UTC'})}. Saldos estornados/recebidos já descontados.</small>
+          </section>}
+          {message.role==='assistant'&&message.portfolioPositionReport&&<section className="assistant-report" aria-label="Recebíveis em aberto por carteira">
+            <h3>Recebíveis em aberto por carteira</h3>
+            <dl><div><dt>Total em aberto</dt><dd>R$ {Number(message.portfolioPositionReport.total).toLocaleString('pt-BR',{minimumFractionDigits:2})}</dd></div><div><dt>Vencido</dt><dd>R$ {Number(message.portfolioPositionReport.overdue).toLocaleString('pt-BR',{minimumFractionDigits:2})}</dd></div><div><dt>Cobranças em aberto</dt><dd>{message.portfolioPositionReport.count.toLocaleString('pt-BR')}</dd></div></dl>
+            {message.portfolioPositionReport.portfolios.length>0&&<details className="assistant-report-monthly"><summary>Ver {message.portfolioPositionReport.portfolios.length.toLocaleString('pt-BR')} carteiras</summary><div><table><thead><tr><th>Carteira</th><th>Total</th><th>Vencido</th><th>A vencer</th></tr></thead><tbody>{message.portfolioPositionReport.portfolios.map(row=><tr key={row.carteira}><th scope="row">{row.carteira}</th><td>R$ {Number(row.total).toLocaleString('pt-BR',{minimumFractionDigits:2})}</td><td>R$ {Number(row.overdue).toLocaleString('pt-BR',{minimumFractionDigits:2})}</td><td>R$ {Number(row.dueSoon).toLocaleString('pt-BR',{minimumFractionDigits:2})}</td></tr>)}</tbody></table></div></details>}
+          </section>}
+          {message.role==='assistant'&&message.cashflowReport&&<section className="assistant-report" aria-label="Fluxo de caixa realizado">
+            <h3>Fluxo de caixa · {message.cashflowReport.startMonth} a {message.cashflowReport.endMonth}</h3>
+            <dl><div><dt>Entradas</dt><dd>R$ {Number(message.cashflowReport.inflow).toLocaleString('pt-BR',{minimumFractionDigits:2})}</dd></div><div><dt>Saídas</dt><dd>R$ {Number(message.cashflowReport.outflow).toLocaleString('pt-BR',{minimumFractionDigits:2})}</dd></div><div><dt>Resultado</dt><dd>R$ {Number(message.cashflowReport.net).toLocaleString('pt-BR',{minimumFractionDigits:2})}</dd></div></dl>
+            {message.cashflowReport.monthly.length>0&&<details className="assistant-report-monthly"><summary>Ver mês a mês</summary><div><table><thead><tr><th>Mês</th><th>Entradas</th><th>Saídas</th><th>Resultado</th></tr></thead><tbody>{message.cashflowReport.monthly.map(row=><tr key={row.month}><th scope="row">{row.month.slice(5)}/{row.month.slice(0,4)}</th><td>R$ {Number(row.inflow).toLocaleString('pt-BR',{minimumFractionDigits:2})}</td><td>R$ {Number(row.outflow).toLocaleString('pt-BR',{minimumFractionDigits:2})}</td><td>R$ {Number(row.net).toLocaleString('pt-BR',{minimumFractionDigits:2})}</td></tr>)}</tbody></table></div></details>}
+            <small>{message.cashflowReport.receiptCount.toLocaleString('pt-BR')} recebimentos · {message.cashflowReport.paymentCount.toLocaleString('pt-BR')} pagamentos. Movimentos realizados; estornos descontados.</small>
+          </section>}
+          {message.role==='assistant'&&message.workCostReport&&<section className="assistant-report" aria-label="Custo e caixa da obra">
+            <h3>{message.workCostReport.workTitle}</h3>
+            <dl><div><dt>Fornecedores contratado</dt><dd>R$ {Number(message.workCostReport.contratado).toLocaleString('pt-BR',{minimumFractionDigits:2})}</dd></div><div><dt>Pago</dt><dd>R$ {Number(message.workCostReport.pago).toLocaleString('pt-BR',{minimumFractionDigits:2})}</dd></div><div><dt>Pendente</dt><dd>R$ {Number(message.workCostReport.pendente).toLocaleString('pt-BR',{minimumFractionDigits:2})}</dd></div><div><dt>Custo de equipe</dt><dd>R$ {Number(message.workCostReport.equipeCusto).toLocaleString('pt-BR',{minimumFractionDigits:2})}</dd></div><div><dt>Aportes recebidos</dt><dd>R$ {Number(message.workCostReport.aportesRecebidos).toLocaleString('pt-BR',{minimumFractionDigits:2})}</dd></div><div><dt>Caixa disponível</dt><dd>R$ {Number(message.workCostReport.caixaDisponivel).toLocaleString('pt-BR',{minimumFractionDigits:2})}</dd></div></dl>
+            <small>Pendente = contratado − pago. Caixa = aportes + ajustes − pago a fornecedores.</small>
+          </section>}
           {message.role==='assistant'&&message.spreadsheetPreview&&<section className="assistant-import-preview" aria-label="Prévia de importação da planilha">
             <h3>Prévia da planilha</h3>
             <p className="assistant-import-filename">{message.spreadsheetPreview.fileName} · {(message.spreadsheetPreview.fileSize/1024/1024).toFixed(1)} MB</p>
@@ -728,7 +1027,7 @@ export function AssistantWidget({ screen, module, permissions, onNavigate }: Pro
             <div><button type="button" className="assistant-secondary-button" disabled={sendingEscalation} onClick={()=>{setConfirming(null);setConfirmationSummary('');setConfirmationScreen('');}}>Cancelar</button><button type="button" className="assistant-confirm-button" disabled={sendingEscalation} onClick={()=>void sendToMaster(message)}>{sendingEscalation?<LoaderCircle className="assistant-spin" aria-hidden="true" />:'Enviar pedido'}</button></div>
           </div>}
         </article>)}
-        {busy&&<div className="assistant-thinking" role="status"><LoaderCircle className="assistant-spin" aria-hidden="true" />Preparando uma orientação…</div>}
+        {busy&&<div className="assistant-thinking" role="status"><LoaderCircle className="assistant-spin" aria-hidden="true" /><span>{progress??'Preparando uma orientação…'}</span><button type="button" className="assistant-stop-button" onClick={()=>abortRef.current?.abort()} aria-label="Parar o assistente">Parar</button></div>}
       </div>
       {error&&<p className="assistant-error" role="alert"><ShieldAlert aria-hidden="true" />{error}</p>}
       <form className="assistant-composer" onSubmit={submit}>
@@ -747,11 +1046,13 @@ export function AssistantWidget({ screen, module, permissions, onNavigate }: Pro
           event.currentTarget.value='';
           uploadModeRef.current='auto';
           if(file) void previewUploadedSpreadsheet(file,mode);
-        }} /></div>
+        }} />{canAnalyzeDocuments&&<><button type="button" className="assistant-attach-button" disabled={busy||stagingImage||sendingEscalation||Boolean(confirming)||Boolean(importingMessageId)} onClick={()=>documentInputRef.current?.click()}><Upload aria-hidden="true"/>Analisar nota</button><input ref={documentInputRef} type="file" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" hidden onChange={event=>{
+          const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)void analyzeDocument(file);
+        }} /></>}</div>
       </form>
     </section>}
-    <button ref={launcherRef} type="button" className={`assistant-launcher ${open?'assistant-launcher-open':''}`} onClick={()=>setOpen(value=>!value)} aria-expanded={open} aria-controls="assistant-panel" aria-label={open?'Fechar ajuda do sistema':'Abrir ajuda do sistema'}>
-      {open?<X aria-hidden="true" />:<><MessageCircle aria-hidden="true" /><span>Precisa de ajuda?</span></>}
+    <button ref={launcherRef} type="button" className={`assistant-launcher ${open?'assistant-launcher-open':''}`} onClick={()=>setOpen(value=>!value)} aria-expanded={open} aria-controls="assistant-panel" aria-label={open?'Fechar assistente do sistema':'Abrir assistente do sistema'}>
+      {open?<X aria-hidden="true" />:<><MessageCircle aria-hidden="true" /><span>Abrir assistente</span></>}
     </button>
   </div>;
 }

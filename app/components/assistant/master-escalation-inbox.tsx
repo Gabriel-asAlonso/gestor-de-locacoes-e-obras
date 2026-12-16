@@ -1,14 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, Check, CheckCheck, CircleCheck, Clock3, LoaderCircle, X } from 'lucide-react';
+import { Bell, Check, CheckCheck, CircleCheck, Clock3, LoaderCircle, Send, X } from 'lucide-react';
 import { apiClient } from '../../services/auth.service';
 import './assistant-widget.css';
 
 type Escalation = {
-  id:string; screen:string; question:string; summary:string|null; status:'nova'|'em_andamento'|'resolvida';
+  id:string; screen:string; question:string; summary:string|null; answer:string|null; status:'nova'|'em_andamento'|'resolvida';
   readAt:string|null; resolvedAt:string|null; createdAt:string; requesterName:string;
 };
+const REPLY_LIMIT=4000;
 const formatDate=(value:string)=>new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(new Date(value));
 
 export function MasterEscalationInbox() {
@@ -18,6 +19,7 @@ export function MasterEscalationInbox() {
   const [selected,setSelected]=useState<string|null>(null);
   const [loading,setLoading]=useState(false);
   const [busyId,setBusyId]=useState<string|null>(null);
+  const [reply,setReply]=useState('');
   const [error,setError]=useState('');
   const [announcement,setAnnouncement]=useState('');
   const previousCount=useRef<number|null>(null);
@@ -79,7 +81,7 @@ export function MasterEscalationInbox() {
   },[open,load]);
 
   async function openRequest(row:Escalation){
-    setSelected(row.id);
+    setSelected(current=>{if(current!==row.id)setReply('');return row.id;});
     if(row.readAt)return;
     setBusyId(row.id);
     try{
@@ -97,6 +99,19 @@ export function MasterEscalationInbox() {
       setRows(current=>current.map(item=>item.id===row.id?updated:item));
       await refreshCount();
     }catch(cause){setError(cause instanceof Error?cause.message:'Não foi possível atualizar o pedido.');}
+    finally{setBusyId(null);}
+  }
+
+  async function sendReply(row:Escalation){
+    const resposta=reply.trim();
+    if(!resposta||busyId===row.id)return;
+    setBusyId(row.id);setError('');
+    try{
+      const updated=await apiClient.request<Escalation>(`/assistant/escalations/${row.id}/reply`,{method:'POST',body:JSON.stringify({resposta})});
+      setRows(current=>current.map(item=>item.id===row.id?updated:item));
+      setReply('');
+      await refreshCount();
+    }catch(cause){setError(cause instanceof Error?cause.message:'Não foi possível enviar a resposta.');}
     finally{setBusyId(null);}
   }
 
@@ -124,9 +139,15 @@ export function MasterEscalationInbox() {
                 <div><span>Tela</span><strong>{row.screen}</strong></div>
                 <div><span>Pergunta</span><p>{row.question}</p></div>
                 {row.summary&&<div><span>Resumo da conversa</span><p className="master-escalation-summary">{row.summary}</p></div>}
+                {row.status==='resolvida'&&row.answer&&<div><span>Resposta enviada</span><p className="master-escalation-answer">{row.answer}</p></div>}
+                {row.status!=='resolvida'&&<div className="master-escalation-reply">
+                  <label htmlFor={`reply-${row.id}`}>Responder à equipe</label>
+                  <textarea id={`reply-${row.id}`} value={reply} maxLength={REPLY_LIMIT} disabled={busyId===row.id} placeholder="Escreva a resposta que a pessoa verá no chat do assistente." onChange={event=>setReply(event.target.value)} />
+                </div>}
                 <div className="master-escalation-actions">
                   {row.status==='nova'&&<button type="button" className="master-escalation-secondary" disabled={busyId===row.id} onClick={()=>void changeStatus(row,'em_andamento')}>{busyId===row.id?<LoaderCircle className="assistant-spin" aria-hidden="true"/>:<Clock3 aria-hidden="true"/>}Assumir pedido</button>}
-                  {row.status!=='resolvida'&&<button type="button" className="master-escalation-resolve" disabled={busyId===row.id} onClick={()=>void changeStatus(row,'resolvida')}>{busyId===row.id?<LoaderCircle className="assistant-spin" aria-hidden="true"/>:<CheckCheck aria-hidden="true"/>}Marcar como resolvido</button>}
+                  {row.status!=='resolvida'&&<button type="button" className="master-escalation-resolve" disabled={busyId===row.id||!reply.trim()} onClick={()=>void sendReply(row)}>{busyId===row.id?<LoaderCircle className="assistant-spin" aria-hidden="true"/>:<Send aria-hidden="true"/>}Responder e resolver</button>}
+                  {row.status!=='resolvida'&&<button type="button" className="master-escalation-secondary" disabled={busyId===row.id} onClick={()=>void changeStatus(row,'resolvida')}>{busyId===row.id?<LoaderCircle className="assistant-spin" aria-hidden="true"/>:<CheckCheck aria-hidden="true"/>}Resolver sem resposta</button>}
                   {row.status==='resolvida'&&<span className="master-escalation-resolved"><Check aria-hidden="true"/>Concluído em {row.resolvedAt?formatDate(row.resolvedAt):'—'}</span>}
                 </div>
               </div>}
