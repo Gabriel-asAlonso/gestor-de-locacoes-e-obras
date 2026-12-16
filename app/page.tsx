@@ -47,7 +47,6 @@ import {
   WalletCards,
   WifiOff,
   X,
-  Inbox,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -98,7 +97,6 @@ import { MissingDataBadge, MissingDataNotice, RecordGapsProvider, useIncompleteF
 import { SessionGate } from "./session-gate";
 import { AssistantWidget } from "./components/assistant/assistant-widget";
 import { MasterEscalationInbox } from "./components/assistant/master-escalation-inbox";
-import { FinancialIntakeQueue } from "./components/financial-intake/financial-queue";
 import type { SessionInfo } from "./services/api-client";
 import { userAccessService, type ListedUser } from "./services/user-access.service";
 import { reportClientError } from "./services/client-observability";
@@ -120,11 +118,11 @@ import {
 type Status = "Vencida" | "Em aberto" | "Próxima" | "Parcial" | "Negociada" | "Recebida";
 type ExpenseStatus = "Pendente" | "Pago" | "Vencido";
 type AppModule = "Módulo 1" | "Módulo 2" | "Financeiro";
-type Page = "Visão geral" | "Carteiras" | "Imóveis" | "Unidades" | "Locatários" | "Contratos" | "Cobranças" | "Contas a pagar" | "Fila financeira" | "Fornecedores" | "Fluxo de caixa" | "Rateios" | "Obras" | "Nova obra" | "Detalhe da obra" | "Usuários e permissões" | "Logs e auditoria" | "Migrações" | "Relatórios e exportações" | "Notificações por e-mail";
+type Page = "Visão geral" | "Carteiras" | "Imóveis" | "Unidades" | "Locatários" | "Contratos" | "Cobranças" | "Contas a pagar" | "Fornecedores" | "Fluxo de caixa" | "Rateios" | "Obras" | "Nova obra" | "Detalhe da obra" | "Usuários e permissões" | "Logs e auditoria" | "Migrações" | "Relatórios e exportações" | "Notificações por e-mail";
 const MODULE_LABEL: Record<AppModule, string> = { "Módulo 1": "Locações", "Módulo 2": "Obras", Financeiro: "Financeiro" };
 const PAGE_AREA: Partial<Record<Page, string>> = {
   Carteiras: "Estrutura", Imóveis: "Estrutura", Unidades: "Estrutura", Locatários: "Estrutura",
-  Contratos: "Locação", Cobranças: "Locação", "Contas a pagar": "Financeiro", "Fila financeira": "Financeiro", Fornecedores: "Financeiro", "Fluxo de caixa": "Financeiro", "Rateios": "Financeiro",
+  Contratos: "Locação", Cobranças: "Locação", "Contas a pagar": "Financeiro", Fornecedores: "Financeiro", "Fluxo de caixa": "Financeiro", "Rateios": "Financeiro",
   "Nova obra": "Obras", "Detalhe da obra": "Obras",
   "Usuários e permissões": "Administração",
   "Logs e auditoria": "Administração",
@@ -132,7 +130,7 @@ const PAGE_AREA: Partial<Record<Page, string>> = {
 };
 const PAGE_VIEW_PERMISSION: Partial<Record<Page, string>> = {
   Carteiras: 'carteiras:ler', Imóveis: 'imoveis:ler', Unidades: 'unidades:ler', Locatários: 'locatarios:ler',
-  Contratos: 'contratos:ler', Cobranças: 'cobrancas:ler', 'Contas a pagar': 'despesas:ler', 'Fila financeira': 'despesas:criar', Fornecedores: 'fornecedores:ler', 'Rateios': 'despesas:ler', Obras: 'obras:ler',
+  Contratos: 'contratos:ler', Cobranças: 'cobrancas:ler', 'Contas a pagar': 'despesas:ler', Fornecedores: 'fornecedores:ler', 'Rateios': 'despesas:ler', Obras: 'obras:ler',
   'Nova obra': 'obras:criar', 'Detalhe da obra': 'obras:ler', 'Usuários e permissões': 'usuarios:ler', 'Logs e auditoria': 'logs:auditoria:ler',
   'Migrações': 'migracoes:ler',
 };
@@ -630,7 +628,6 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
   const [contentState, setContentState] = useState<ContentState>("ready");
   const [online, setOnline] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [financialIntakeCount, setFinancialIntakeCount] = useState(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [overlayNavigation, setOverlayNavigation] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -647,7 +644,6 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     if (target === 'Relatórios e exportações') return canViewReports([...sessionPermissionSet]);
     if (target === 'Visão geral') return module === 'Módulo 2' ? canUseModuleTwo : module === 'Financeiro' ? false : sessionPermissionSet.has('painel:ler');
     if (target === 'Contas a pagar') return module === 'Financeiro' && sessionPermissionSet.has('despesas:ler');
-    if (target === 'Fila financeira') return module === 'Financeiro' && sessionPermissionSet.has('despesas:criar');
     if (target === 'Fluxo de caixa') return module === 'Financeiro' && sessionPermissionSet.has('despesas:ler') && sessionPermissionSet.has('cobrancas:ler');
     if (target === 'Fornecedores') return module === 'Financeiro' && sessionPermissionSet.has('fornecedores:ler');
     if (target === 'Rateios') return module === 'Financeiro' && sessionPermissionSet.has('despesas:ler');
@@ -735,7 +731,6 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
   useEffect(() => () => { if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current); }, []);
   useEffect(() => { queueMicrotask(() => { void loadRegistryData(); }); }, [loadRegistryData]);
   useEffect(() => { if (canViewAccessManagement) queueMicrotask(() => { void loadAccessUsers(); }); }, [canViewAccessManagement, loadAccessUsers]);
-  useEffect(() => { if (sessionPermissionSet.has('despesas:criar')) queueMicrotask(() => { registryService.countFinancialIntake().then(setFinancialIntakeCount).catch(() => {}); }); }, [sessionPermissionSet]);
 
   useEffect(() => {
     const navigationQuery = window.matchMedia("(max-width: 900px)");
@@ -806,7 +801,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     setToast(null);
   };
   const changePage = (next: Page, requestedModule?: AppModule) => {
-    const destinationModule = requestedModule ?? (next === 'Contas a pagar' || next === 'Fila financeira' || next === 'Fornecedores' || next === 'Fluxo de caixa' || next === 'Rateios' ? 'Financeiro' : activeModule);
+    const destinationModule = requestedModule ?? (next === 'Contas a pagar' || next === 'Fornecedores' || next === 'Fluxo de caixa' || next === 'Rateios' ? 'Financeiro' : activeModule);
     if (!canViewPage(next, destinationModule)) return;
     if (destinationModule !== activeModule) setActiveModule(destinationModule);
     setPage(next);
@@ -1157,7 +1152,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
   // Re-read incomplete records whenever a page, drawer or form changes, so warnings follow the latest edits.
   const recordGapsRefreshKey = [page, registryDetail?.record.databaseId, selectedContract?.databaseId, editingContract?.databaseId, selectedWork?.databaseId, form].join("|");
   return <RecordGapsProvider refreshKey={recordGapsRefreshKey} canResolve={canResolveMigrations}><main className={`app-shell ${sidebarCollapsed ? "app-shell-sidebar-collapsed" : ""}`}>
-    <Sidebar key={activeModule} session={session} module={activeModule} page={page} attentionCount={chargeAttentionCount} financialIntakeCount={financialIntakeCount} pendingUserCount={accessUsers.filter(entry => entry.user.status === "pendente").length} canViewAdministration={canViewAccessManagement || canViewLogs || canViewMigrations} canUseModuleOne={canUseModuleOne} canUseModuleTwo={canUseModuleTwo} canUseModuleFinanceiro={canUseModuleFinanceiro} canViewPage={canViewPage} onModuleChange={changeModule} onNavigate={changePage} onLogout={onLogout} open={menuOpen} overlay={overlayNavigation} onClose={() => setMenuOpen(false)} collapsed={sidebarCollapsed} onExpand={() => setSidebarCollapsed(false)} onToggleCollapsed={() => setSidebarCollapsed((current) => !current)} />
+    <Sidebar key={activeModule} session={session} module={activeModule} page={page} attentionCount={chargeAttentionCount} pendingUserCount={accessUsers.filter(entry => entry.user.status === "pendente").length} canViewAdministration={canViewAccessManagement || canViewLogs || canViewMigrations} canUseModuleOne={canUseModuleOne} canUseModuleTwo={canUseModuleTwo} canUseModuleFinanceiro={canUseModuleFinanceiro} canViewPage={canViewPage} onModuleChange={changeModule} onNavigate={changePage} onLogout={onLogout} open={menuOpen} overlay={overlayNavigation} onClose={() => setMenuOpen(false)} collapsed={sidebarCollapsed} onExpand={() => setSidebarCollapsed(false)} onToggleCollapsed={() => setSidebarCollapsed((current) => !current)} />
     <section className="workspace" inert={overlayNavigation && menuOpen ? true : undefined}>
       <header className="topbar">
         <button type="button" ref={menuButtonRef} className="menu-button" onClick={() => setMenuOpen(true)} aria-label="Abrir navegação" aria-expanded={menuOpen} aria-controls="app-sidebar"><Menu aria-hidden="true" /></button>
@@ -1210,7 +1205,6 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
             return '';
           }} onOpenCharge={setSelectedCharge} onOpenExpense={setSelectedExpense} onRefresh={refreshCashFlow} />}
           {activeModule === "Financeiro" && page === "Contas a pagar" && <ExpensesPage rows={filteredExpenses} total={expenseRecords.length} categories={Array.from(new Set(expenseRecords.map((expense) => expense.category)))} search={search} setSearch={setSearch} statusFilter={statusFilter} setStatusFilter={setStatusFilter} categoryFilter={categoryFilter} setCategoryFilter={setCategoryFilter} suppliers={supplierRecords} properties={propertyRecords} units={unitRecords} portfolios={portfolioRecords} contracts={contractRecords} canCreateExpense={sessionPermissionSet.has("despesas:criar")} onOpen={setSelectedExpense} onNew={() => setForm("expense")} />}
-          {activeModule === "Financeiro" && page === "Fila financeira" && <FinancialIntakeQueue suppliers={supplierRecords} categories={categoryRecords} notify={notify} onCountChange={setFinancialIntakeCount} onRegistered={async () => { if (sessionPermissionSet.has('despesas:ler')) setExpenseRecords(await registryService.listExpenses()); }} />}
           {activeModule === "Financeiro" && page === "Fornecedores" && <FinanceSuppliersPage suppliers={supplierRecords} expenses={expenseRecords} workCounts={workSupplierCounts} workContracts={workSupplierContracts} showWorks={canUseModuleTwo} canCreate={sessionPermissionSet.has('fornecedores:criar')} onCreate={async (data) => { const supplier = await registryService.createSupplier(String(data.get('nome') ?? ''), String(data.get('telefone') ?? '')); setSupplierRecords(records => [...records, supplier].sort((a,b) => a.name.localeCompare(b.name, 'pt-BR'))); notify('Fornecedor cadastrado com sucesso.', supplier.name); }} />}
           {activeModule === "Financeiro" && page === "Rateios" && <FinanceRateiosPage />}
         </div></PortfolioOptionsContext.Provider></FilterStateContext.Provider>}
@@ -1265,7 +1259,7 @@ function SidebarGlyph({ name }: { name: string }) {
   const glyphs: Record<string, LucideIcon> = {
     "Operação": ClipboardList, "Estrutura": Landmark, "Locação": KeyRound, "Financeiro": WalletCards,
     "Visão geral": LayoutDashboard, "Carteiras": BriefcaseBusiness, "Imóveis": Building2, "Unidades": DoorOpen,
-    "Locatários": UsersRound, "Contratos": FileSignature, "Cobranças": BadgeDollarSign, "Contas a pagar": CalendarClock, "Fila financeira": Inbox, "Fornecedores": Handshake, "Fluxo de caixa": ArrowRightLeft, "Rateios": HandCoins,
+    "Locatários": UsersRound, "Contratos": FileSignature, "Cobranças": BadgeDollarSign, "Contas a pagar": CalendarClock, "Fornecedores": Handshake, "Fluxo de caixa": ArrowRightLeft, "Rateios": HandCoins,
     "Obras": ClipboardList, "Cronograma": CalendarClock, "Equipe": UsersRound, "Usuários e permissões": ShieldCheck, "Logs e auditoria": Bug, "Migrações": ArrowRightLeft, "Relatórios e exportações": ArrowDownToLine, "Notificações por e-mail": AtSign,
   };
   const Glyph = glyphs[name] ?? FileSignature;
@@ -1357,14 +1351,14 @@ function ModuleSwitcher({ module, onChange, canUseModuleOne, canUseModuleTwo, ca
   </div>;
 }
 
-function Sidebar({ session, module, page, attentionCount, financialIntakeCount, pendingUserCount, canViewAdministration, canUseModuleOne, canUseModuleTwo, canUseModuleFinanceiro, canViewPage, onModuleChange, onNavigate, onLogout, open, overlay, onClose, collapsed, onExpand, onToggleCollapsed }: { session: SessionInfo; module: AppModule; page: Page; attentionCount: number; financialIntakeCount: number; pendingUserCount: number; canViewAdministration: boolean; canUseModuleOne: boolean; canUseModuleTwo: boolean; canUseModuleFinanceiro: boolean; canViewPage: (page: Page, module?: AppModule) => boolean; onModuleChange: (module: AppModule) => void; onNavigate: (page: Page) => void; onLogout: () => void; open: boolean; overlay: boolean; onClose: () => void; collapsed: boolean; onExpand: () => void; onToggleCollapsed: () => void }) {
+function Sidebar({ session, module, page, attentionCount, pendingUserCount, canViewAdministration, canUseModuleOne, canUseModuleTwo, canUseModuleFinanceiro, canViewPage, onModuleChange, onNavigate, onLogout, open, overlay, onClose, collapsed, onExpand, onToggleCollapsed }: { session: SessionInfo; module: AppModule; page: Page; attentionCount: number; pendingUserCount: number; canViewAdministration: boolean; canUseModuleOne: boolean; canUseModuleTwo: boolean; canUseModuleFinanceiro: boolean; canViewPage: (page: Page, module?: AppModule) => boolean; onModuleChange: (module: AppModule) => void; onNavigate: (page: Page) => void; onLogout: () => void; open: boolean; overlay: boolean; onClose: () => void; collapsed: boolean; onExpand: () => void; onToggleCollapsed: () => void }) {
   const [openTheme, setOpenTheme] = useState<string | null>(module === "Financeiro" ? "Financeiro" : "Operação");
   const allGroups: Array<{ name: string; description: string; pages: Array<{ name: Page; count?: number }> }> = [
     { name: "Operação", description: "Acompanhamento diário", pages: [{ name: "Visão geral" }] },
     { name: "Estrutura", description: "Cadastros e patrimônio", pages: [{ name: "Carteiras" }, { name: "Imóveis" }, { name: "Unidades" }, { name: "Locatários" }] },
     { name: "Locação", description: "Contratos e recebíveis", pages: [{ name: "Contratos" }, { name: "Cobranças", count: attentionCount }] },
   ];
-  const groups = (module === 'Módulo 1' ? allGroups : module === 'Financeiro' ? [{ name: "Financeiro", description: "Contas, cadastros e análise", pages: [{ name: "Contas a pagar" as Page }, { name: "Fila financeira" as Page, count: financialIntakeCount || undefined }, { name: "Fornecedores" as Page }, { name: "Fluxo de caixa" as Page }, { name: "Rateios" as Page }] }] : [])
+  const groups = (module === 'Módulo 1' ? allGroups : module === 'Financeiro' ? [{ name: "Financeiro", description: "Contas, cadastros e análise", pages: [{ name: "Contas a pagar" as Page }, { name: "Fornecedores" as Page }, { name: "Fluxo de caixa" as Page }, { name: "Rateios" as Page }] }] : [])
     .map(group => ({ ...group, pages: group.pages.filter(entry => canViewPage(entry.name, module)) })).filter(group => group.pages.length);
   const allWorksItems: Array<{ name: string; description: string; page?: Page }> = [
     { name: "Visão geral", description: "Prioridades, agenda, equipe e financeiro", page: "Visão geral" },

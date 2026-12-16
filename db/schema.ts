@@ -299,23 +299,8 @@ export const assistente_solicitacoes = sqliteTable('assistente_solicitacoes', {
   check('assistente_solicitacoes_leitura',sql`(${t.lida_em} IS NULL)=(${t.lida_por} IS NULL)`),
   check('assistente_solicitacoes_resolucao',sql`(${t.situacao}='resolvida' AND ${t.resolvida_em} IS NOT NULL AND ${t.resolvida_por} IS NOT NULL) OR (${t.situacao}!='resolvida' AND ${t.resolvida_em} IS NULL AND ${t.resolvida_por} IS NULL)`)]);
 
-// Fila de ingestão de boletos/faturas recebidos por e-mail. O worker (ator de sistema) insere como 'pendente';
-// created_by fica nulo (escrita de sistema). A revisão humana resolve para cadastrada/duplicada/descartada.
-export const entrada_financeira_email = sqliteTable('entrada_financeira_email', {
-  id:id(),...editable(),
-  gmail_message_id:str('gmail_message_id',255).notNull(), gmail_thread_id:str('gmail_thread_id',255),
-  remetente:str('remetente',320), assunto:str('assunto',500), recebido_em:instant('recebido_em'),
-  anexo_nome:str('anexo_nome',255), anexo_ref:str('anexo_ref',500),
-  extracao_json:str('extracao_json',8000), confianca:domain('confianca',['alta','media','baixa'] as const),
-  situacao:domain('situacao',['pendente','cadastrada','duplicada','descartada'] as const).notNull().default('pendente'),
-  despesa_id:fk('despesa_id',()=>despesas.id), motivo:str('motivo',1000),
-  resolvida_em:instant('resolvida_em'), resolvida_por:fk('resolvida_por',()=>usuarios.id),
-},t=>[...checks(t),uniqueIndex('entrada_financeira_email_msg_uq').on(t.gmail_message_id),index('entrada_financeira_email_status_idx').on(t.situacao,t.created_at),
-  check('entrada_financeira_email_resolucao',sql`(${t.situacao}='pendente' AND ${t.resolvida_em} IS NULL AND ${t.resolvida_por} IS NULL) OR (${t.situacao}!='pendente' AND ${t.resolvida_em} IS NOT NULL AND ${t.resolvida_por} IS NOT NULL)`),
-  check('entrada_financeira_email_despesa',sql`${t.despesa_id} IS NULL OR ${t.situacao} IN ('cadastrada','duplicada')`)]);
 
-
-export const tables = { email_preferencias, usuarios, usuario_permissoes, auditoria_eventos, documentos, carteiras, imobiliarias, fornecedores, profissionais, socios, categorias_despesa, contas_financeiras, imoveis, locatarios, unidades, contratos, obras, contrato_unidades, contrato_encargos, obra_atividades, obra_alocacoes_equipe, obra_socios, cobrancas, despesas, despesa_classificacoes, obra_equipe_atividades, aportes, obra_ajustes_caixa, obra_diario, obra_pendencias, cobranca_itens, cobranca_item_unidades, negociacoes, recebimentos, pagamentos_despesa, obra_contratacoes, aporte_cotas, negociacao_parcelas, aporte_pagamentos, documento_vinculos, documento_imovel_vinculos, recebimento_alocacoes, migracao_pendencias, rateio_regras, rateio_regra_socios, despesa_rateio_unidades, rateio_fechamento_versoes, email_resumos_diarios, assistente_solicitacoes, entrada_financeira_email };
+export const tables = { email_preferencias, usuarios, usuario_permissoes, auditoria_eventos, documentos, carteiras, imobiliarias, fornecedores, profissionais, socios, categorias_despesa, contas_financeiras, imoveis, locatarios, unidades, contratos, obras, contrato_unidades, contrato_encargos, obra_atividades, obra_alocacoes_equipe, obra_socios, cobrancas, despesas, despesa_classificacoes, obra_equipe_atividades, aportes, obra_ajustes_caixa, obra_diario, obra_pendencias, cobranca_itens, cobranca_item_unidades, negociacoes, recebimentos, pagamentos_despesa, obra_contratacoes, aporte_cotas, negociacao_parcelas, aporte_pagamentos, documento_vinculos, documento_imovel_vinculos, recebimento_alocacoes, migracao_pendencias, rateio_regras, rateio_regra_socios, despesa_rateio_unidades, rateio_fechamento_versoes, email_resumos_diarios, assistente_solicitacoes };
 export type EntityName = keyof typeof tables;
 export type EntityModels = { [K in EntityName]: typeof tables[K]['$inferSelect'] };
 export type EntityInserts = { [K in EntityName]: typeof tables[K]['$inferInsert'] };

@@ -27,7 +27,6 @@
     "qa:seed:finance": "node --env-file-if-exists=.env scripts/seed-finance-qa.mjs",
     "api:start": "node --env-file-if-exists=.env server/index.ts",
     "email:daily": "node --env-file-if-exists=.env scripts/send-daily-summary.ts",
-    "email:ingest": "node --env-file-if-exists=.env scripts/ingest-financial-emails.ts",
     "api:typecheck": "tsc -p tsconfig.server.json",
     "api:test": "node --test \"tests/server/*.test.mjs\"",
     "test:client": "node --test \"tests/client/*.test.mjs\"",

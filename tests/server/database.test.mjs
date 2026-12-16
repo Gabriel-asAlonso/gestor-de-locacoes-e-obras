@@ -50,11 +50,11 @@ test('backend recusa banco parado na migration 0013', async () => {
 test('migrations pendentes atualizam 0013 até o schema atual', () => {
   const sqlite = openSqlite();
   try {
-    assert.deepEqual(migrate(sqlite), ['0014_migracao_pendencias', '0015_reforcos_integridade_incrementais', '0016_greedy_shooting_star', '0017_gestor_e_master_unico', '0018_senha_provisoria', '0019_fornecedor_telefone', '0020_obras_pagamentos_referencias', '0021_chief_saracen', '0022_email_preferences', '0023_steep_lord_hawal', '0024_rateio_monthly_closures', '0025_assistente_solicitacoes', '0026_shallow_warbird', '0027_amused_ares']);
+    assert.deepEqual(migrate(sqlite), ['0014_migracao_pendencias', '0015_reforcos_integridade_incrementais', '0016_greedy_shooting_star', '0017_gestor_e_master_unico', '0018_senha_provisoria', '0019_fornecedor_telefone', '0020_obras_pagamentos_referencias', '0021_chief_saracen', '0022_email_preferences', '0023_steep_lord_hawal', '0024_rateio_monthly_closures', '0025_assistente_solicitacoes', '0026_shallow_warbird', '0027_amused_ares', '0028_chubby_silverclaw']);
     const tables = sqlite
       .prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type='table' AND substr(name,1,2)!='__' AND substr(name,1,7)!='sqlite_'")
       .get();
-    assert.equal(tables.n, 50);
+    assert.equal(tables.n, 49);
   } finally {
     sqlite.close();
   }
