@@ -17,7 +17,7 @@ export interface WriteContext {
 }
 export const databasePath = () => process.env['DATABASE_PATH'] || './.data/locacoes.sqlite';
 
-const RELEVANT_AUDIT_FIELD = /^(?:id|codigo|nome|email|status|estado|ativo|created_at|created_by|updated_at|updated_by|papel_codigo|perfil_codigo|autorizacao_versao|permissao_codigo|concedida_em|concedida_por|mime_type|tamanho_bytes|tipo|natureza|competencia|vencimento|valor|valor_.+|saldo_.+|desconto|acrescimo|entrada_prevista|quantidade.*|percentual|progresso_.+|data_.+|inicio.*|fim_.+|termino|resolvida_em|retirado_em|motivo|motivo_estorno|forma_pagamento.*|versao|numero|ordem.*|.+_id|.+_por)$/;
+const RELEVANT_AUDIT_FIELD = /^(?:id|codigo|nome|email|status|estado|ativo|created_at|created_by|updated_at|updated_by|papel_codigo|perfil_codigo|autorizacao_versao|permissao_codigo|concedida_em|concedida_por|mime_type|tamanho_bytes|tipo|alvo_tipo|natureza|competencia|vigente_.+|vencimento|valor|valor_.+|saldo_.+|desconto|acrescimo|entrada_prevista|quantidade.*|percentual|progresso_.+|data_.+|inicio.*|fim_.+|termino|resolvida_em|retirado_em|motivo|motivo_estorno|forma_pagamento.*|preferencias|versao|numero|ordem.*|.+_id|.+_por)$/;
 const SENSITIVE_AUDIT_FIELD = /(?:senha|password|token|secret|authorization|cookie|chave_armazenamento|hash_sha256)/i;
 
 function relevantAuditJson(raw: unknown): string | null {

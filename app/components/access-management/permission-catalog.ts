@@ -32,6 +32,7 @@ export const PERMISSION_MODULES: PermissionModule[] = [
     { id: 'despesas', label: 'Despesas', actions: { ver: ver('despesas:ler'), criar: criar('despesas:criar') }, extras: [{ code: 'despesas:pagar', label: 'Pagar' }, { code: 'despesas:estornar', label: 'Estornar' }] },
     { id: 'fornecedores', label: 'Fornecedores', actions: { ver: ver('fornecedores:ler'), criar: criar('fornecedores:criar') } },
     { id: 'categorias', label: 'Categorias de despesa', actions: { ver: ver('categorias-despesa:ler') } },
+    { id: 'rateios', label: 'Rateios e prestação de contas', actions: { ver: ver('rateios:ler'), editar: editar('rateios:gerir', 'Gerir') } },
   ] },
   { id: 'obras', label: 'Obras', resources: [
     { id: 'obras', label: 'Obras', actions: { ver: ver('obras:ler'), criar: criar('obras:criar'), editar: editar('obras:editar', 'Gerenciar') } },

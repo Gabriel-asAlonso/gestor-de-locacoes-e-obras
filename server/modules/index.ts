@@ -1,13 +1,3 @@
-/**
- * Registry for future business modules. Each module (obras, despesas, cobrancas,
- * socios, aportes, documentos, ...) will expose a Hono router and mount it under /api
- * here. Intentionally empty in the foundation phase — the architecture supports the
- * expansion without changing the core.
- *
- * Example (later):
- *   import { obrasRoutes } from './obras/obras.routes.ts';
- *   api.route('/obras', obrasRoutes);
- */
 import type { Hono } from 'hono';
 import type { AppEnv } from '../common/types.ts';
 import { portfoliosRoutes } from '../portfolios/portfolios.routes.ts';
@@ -32,30 +22,35 @@ import { financeRoutes } from '../work-finance/finance.routes.ts';
 import { journalRoutes, pendingRoutes } from '../work-journal/journal.routes.ts';
 import { workContributionsRoutes, workPartnersRoutes } from '../work-partners/partners.routes.ts';
 import { migrationIssuesRoutes } from '../migration-issues/issues.routes.ts';
+import { rateiosRoutes } from '../rateios/rateios.routes.ts';
+import { mountBusinessModule, type BusinessOperation } from './business-routes.ts';
 
-export function registerModules(api: Hono<AppEnv>): void {
-  api.route('/carteiras', portfoliosRoutes);
-  api.route('/imoveis', propertiesRoutes);
-  api.route('/unidades', unitsRoutes);
-  api.route('/locatarios', tenantsRoutes);
-  api.route('/imobiliarias', agenciesRoutes);
-  api.route('/contratos', contractsRoutes);
-  api.route('/cobrancas', chargesRoutes);
-  api.route('/recebimentos', receiptsRoutes);
-  api.route('/negociacoes', negotiationsRoutes);
-  api.route('/fornecedores', suppliersRoutes);
-  api.route('/categorias-despesa', expenseCategoriesRoutes);
-  api.route('/despesas', expensesRoutes);
-  api.route('/profissionais', professionalsRoutes);
-  api.route('/obras', worksRoutes);
-  api.route('/obras/:obraId/atividades', activitiesRoutes);
-  api.route('/obras/:obraId/equipe', workTeamRoutes);
-  api.route('/obras/:obraId/contratacoes', workContractsRoutes);
-  api.route('/obras/:obraId/financeiro', financeRoutes);
-  api.route('/obras/:obraId/diario', journalRoutes);
-  api.route('/obras/:obraId/pendencias', pendingRoutes);
-  api.route('/obras/:obraId/socios', workPartnersRoutes);
-  api.route('/obras/:obraId/aportes', workContributionsRoutes);
+export function registerModules(api: Hono<AppEnv>) {
+  const operations = new Map<string, BusinessOperation>();
+  mountBusinessModule(api, '/carteiras', portfoliosRoutes, operations);
+  mountBusinessModule(api, '/imoveis', propertiesRoutes, operations);
+  mountBusinessModule(api, '/unidades', unitsRoutes, operations);
+  mountBusinessModule(api, '/locatarios', tenantsRoutes, operations);
+  mountBusinessModule(api, '/imobiliarias', agenciesRoutes, operations);
+  mountBusinessModule(api, '/contratos', contractsRoutes, operations);
+  mountBusinessModule(api, '/cobrancas', chargesRoutes, operations);
+  mountBusinessModule(api, '/recebimentos', receiptsRoutes, operations);
+  mountBusinessModule(api, '/negociacoes', negotiationsRoutes, operations);
+  mountBusinessModule(api, '/fornecedores', suppliersRoutes, operations);
+  mountBusinessModule(api, '/categorias-despesa', expenseCategoriesRoutes, operations);
+  mountBusinessModule(api, '/despesas', expensesRoutes, operations);
+  mountBusinessModule(api, '/profissionais', professionalsRoutes, operations);
+  mountBusinessModule(api, '/obras', worksRoutes, operations);
+  mountBusinessModule(api, '/obras/:obraId/atividades', activitiesRoutes, operations);
+  mountBusinessModule(api, '/obras/:obraId/equipe', workTeamRoutes, operations);
+  mountBusinessModule(api, '/obras/:obraId/contratacoes', workContractsRoutes, operations);
+  mountBusinessModule(api, '/obras/:obraId/financeiro', financeRoutes, operations);
+  mountBusinessModule(api, '/obras/:obraId/diario', journalRoutes, operations);
+  mountBusinessModule(api, '/obras/:obraId/pendencias', pendingRoutes, operations);
+  mountBusinessModule(api, '/obras/:obraId/socios', workPartnersRoutes, operations);
+  mountBusinessModule(api, '/obras/:obraId/aportes', workContributionsRoutes, operations);
   api.route('/documentos', documentsRoutes);
   api.route('/migracoes', migrationIssuesRoutes);
+  api.route('/rateios', rateiosRoutes);
+  return operations;
 }

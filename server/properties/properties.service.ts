@@ -2,9 +2,9 @@ import { and, asc, desc, eq, like, or, sql } from 'drizzle-orm';
 import { carteiras, imoveis, unidades } from '../../db/schema.ts';
 import { nextCode } from '../common/codes.ts';
 import { rethrowConflict } from '../common/database-errors.ts';
-import { NotFoundError } from '../common/errors.ts';
-import { withRead, withTransaction, type WriteContext } from '../database/connection.ts';
-import type { PropertyCreateDto, PropertyListQuery, PropertyPatchDto } from './dto.ts';
+import { NotFoundError, ValidationError } from '../common/errors.ts';
+import { withRead, withTransaction, type Audit, type WriteContext, type WriteDb } from '../database/connection.ts';
+import type { PropertyCreateDto, PropertyListQuery, PropertyPatchDto, PropertyWithUnitsCreateDto } from './dto.ts';
 
 const selection = {
   id: imoveis.id, codigo: imoveis.codigo, carteiraId: imoveis.carteira_id, carteiraNome: carteiras.nome,
@@ -60,6 +60,39 @@ export async function createProperty(input: PropertyCreateDto, context: WriteCon
     });
     return (await findProperty(id))!;
   } catch (error) { rethrowConflict(error, 'Já existe um imóvel com este código.'); }
+}
+
+/** Insere o imóvel e as suas unidades dentro de uma transação já aberta, devolvendo os ids criados.
+ * Reutilizável por criações compostas (ex.: imóvel + unidades + contrato) que precisam de UMA só transação. */
+export async function insertPropertyWithUnits(db: WriteDb, audit: Audit, input: PropertyWithUnitsCreateDto): Promise<{ propertyId: string; unitIds: string[] }> {
+  const normalized = input.unidades.map((unit) => unit.nome.trim().toLowerCase());
+  if (new Set(normalized).size !== normalized.length) throw new ValidationError('Há unidades repetidas na lista. Use um nome distinto para cada unidade.');
+  const propertyCodes = await db.select({ codigo: imoveis.codigo }).from(imoveis);
+  const [row] = await db.insert(imoveis).values({ codigo: nextCode('IMO', propertyCodes.map((item) => item.codigo)), carteira_id: input.carteiraId,
+    nome: input.nome, endereco: input.endereco, tipo: input.tipo, cep: input.cep, logradouro: input.logradouro, numero: input.numero,
+    complemento: input.complemento, bairro: input.bairro, cidade: input.cidade, uf: input.uf, inscricao_municipal: input.inscricaoMunicipal,
+    matricula: input.matricula, cartorio_registro: input.cartorioRegistro, gestor_descricao: input.gestorDescricao,
+    observacoes: input.observacoes, created_by: audit.created_by, updated_by: audit.updated_by }).returning({ id: imoveis.id });
+  const propertyId = row!.id;
+  const unitCodes = (await db.select({ codigo: unidades.codigo }).from(unidades)).map((item) => item.codigo);
+  const unitIds: string[] = [];
+  for (const unit of input.unidades) {
+    const codigo = nextCode('UNI', unitCodes);
+    unitCodes.push(codigo);
+    const [created] = await db.insert(unidades).values({ codigo, imovel_id: propertyId, nome: unit.nome, tipo: unit.tipo,
+      area_privativa: unit.areaPrivativa, codigo_comercial: unit.codigoComercial, created_by: audit.created_by, updated_by: audit.updated_by }).returning({ id: unidades.id });
+    unitIds.push(created!.id);
+  }
+  return { propertyId, unitIds };
+}
+
+/** 3.2.2 — cria o imóvel e as suas unidades iniciais numa única transação (sem imóveis órfãos). */
+export async function createPropertyWithUnits(input: PropertyWithUnitsCreateDto, context: WriteContext) {
+  await assertActivePortfolio(input.carteiraId);
+  try {
+    const id = await withTransaction(context, async (db, audit) => (await insertPropertyWithUnits(db, audit, input)).propertyId);
+    return (await findProperty(id))!;
+  } catch (error) { rethrowConflict(error, 'Já existe um imóvel ou unidade com este código.'); }
 }
 
 export async function updateProperty(id: string, input: PropertyPatchDto, context: WriteContext) {

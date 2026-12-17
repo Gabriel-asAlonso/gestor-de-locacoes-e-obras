@@ -1,6 +1,7 @@
 import { getTableName, sql } from 'drizzle-orm';
 import { check, customType, index, integer, primaryKey, sqliteTable, text, uniqueIndex, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { domains } from './domains.ts';
+import type { EmailPreferences } from '../shared/email-preferences.ts';
 import { fromHundredths, toHundredths } from './fixed-point.ts';
 
 const now = sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`;
@@ -46,7 +47,7 @@ function checks(t: Record<string, AnySQLiteColumn>) {
     if (c.dataType === 'boolean') result.push(check(`${name}_bool`, sql`${c} IN (0,1)`));
     if (c.dataType === 'custom') {
       const max = ['percentual', 'progresso_percentual', 'progresso_registrado', 'multa_atraso_percentual', 'juros_mensal_percentual'].includes(c.name) ? '10000' : ['quantidade','area_privativa','area_total'].includes(c.name) ? '999999999999' : '999999999999999';
-      const min = c.name === 'valor_assinado' ? `-${max}` : '0';
+      const min = ['valor_assinado', 'resultado_liquido'].includes(c.name) ? `-${max}` : '0';
       result.push(check(`${name}_range`, sql`${c} IS NULL OR ${c} BETWEEN ${sql.raw(min)} AND ${sql.raw(max)}`));
     }
     if (c.dataType === 'json') result.push(check(`${name}_json`, sql`${c} IS NULL OR (json_valid(${c}) AND json_type(${c}) = 'object')`));
@@ -140,8 +141,8 @@ export const obras = sqliteTable('obras', {
   orcamento:nonnegative('orcamento'),reserva:nonnegative('reserva'),realizado_informado:nonnegative('realizado_informado'),proxima_atividade_descricao:str('proxima_atividade_descricao',500),observacoes:text('observacoes'),
 },t=>[...checks(t),check('obras_periodo',sql`${t.termino_previsto}>=${t.inicio_previsto}`),check('obras_conclusao',sql`${t.estado}!='concluida' OR ${t.progresso_percentual}=10000`),index('obras_responsavel_idx').on(t.responsavel_profissional_id,t.estado,t.id),index('obras_estado_risco_idx').on(t.estado,t.risco_informado,t.id),index('obras_imovel_idx').on(t.imovel_id,t.id),index('obras_unidade_idx').on(t.unidade_id)]);
 export const contrato_unidades = sqliteTable('contrato_unidades', {
-  ...audit(),contrato_id:fk('contrato_id',()=>contratos.id).notNull(),unidade_id:fk('unidade_id',()=>unidades.id).notNull(),
-},t=>[...checks(t),primaryKey({columns:[t.contrato_id,t.unidade_id]}),index('contrato_unidades_inverso_idx').on(t.unidade_id,t.contrato_id)]);
+  ...audit(),contrato_id:fk('contrato_id',()=>contratos.id).notNull(),unidade_id:fk('unidade_id',()=>unidades.id).notNull(),aluguel_mensal:decimal('aluguel_mensal'),
+},t=>[...checks(t),primaryKey({columns:[t.contrato_id,t.unidade_id]}),index('contrato_unidades_inverso_idx').on(t.unidade_id,t.contrato_id),check('contrato_unidades_aluguel',sql`${t.aluguel_mensal} IS NULL OR ${t.aluguel_mensal}>0`)]);
 export const contrato_encargos = sqliteTable('contrato_encargos', {
   id:id(),...editable(),contrato_id:fk('contrato_id',()=>contratos.id).notNull(),ordem:integer('ordem').notNull(),nome:str('nome',100).notNull(),natureza:domain('natureza',domains.natureza).notNull(),valor_base:decimal('valor_base'),
 },t=>[...checks(t),uniqueIndex('contrato_encargos_ordem_uq').on(t.contrato_id,t.ordem),uniqueIndex('contrato_encargos_aluguel_uq').on(t.contrato_id).where(sql`${t.natureza}='aluguel'`),check('contrato_encargos_ordem',sql`${t.ordem}>0`),check('contrato_encargos_aluguel_base',sql`${t.natureza}!='aluguel' OR ${t.valor_base} IS NULL`)]);
@@ -186,6 +187,10 @@ export const obra_pendencias = sqliteTable('obra_pendencias', {
 export const cobranca_itens = sqliteTable('cobranca_itens', {
   id:id(),...audit(),cobranca_id:fk('cobranca_id',()=>cobrancas.id).notNull(),contrato_encargo_id:fk('contrato_encargo_id',()=>contrato_encargos.id),ordem:integer('ordem').notNull(),nome_emissao:str('nome_emissao',100).notNull(),natureza:domain('natureza',domains.natureza).notNull(),vencimento:date('vencimento').notNull(),valor:decimal('valor').notNull(),referencia:str('referencia',250),
 },t=>[...checks(t),uniqueIndex('itens_ordem_uq').on(t.cobranca_id,t.ordem),index('itens_vencimento_idx').on(t.cobranca_id,t.vencimento,t.id),index('itens_encargo_idx').on(t.contrato_encargo_id),check('itens_ordem',sql`${t.ordem}>0`)]);
+/** Immutable per-unit composition captured when a charge is issued. */
+export const cobranca_item_unidades = sqliteTable('cobranca_item_unidades', {
+  id:id(),...audit(),cobranca_item_id:fk('cobranca_item_id',()=>cobranca_itens.id).notNull(),unidade_id:fk('unidade_id',()=>unidades.id).notNull(),valor:decimal('valor').notNull(),
+},t=>[...checks(t),uniqueIndex('cobranca_item_unidades_uq').on(t.cobranca_item_id,t.unidade_id),index('cobranca_item_unidades_unidade_idx').on(t.unidade_id,t.cobranca_item_id),check('cobranca_item_unidades_valor',sql`${t.valor}>0`)]);
 export const negociacoes = sqliteTable('negociacoes', {
   id:id(),...audit(),cobranca_id:fk('cobranca_id',()=>cobrancas.id).notNull(),versao:integer('versao').notNull(),negociacao_anterior_id:fk('negociacao_anterior_id',():AnySQLiteColumn=>negociacoes.id).unique(),saldo_base:decimal('saldo_base').notNull(),
   desconto:nonnegative('desconto'),acrescimo:nonnegative('acrescimo'),entrada_prevista:nonnegative('entrada_prevista'),quantidade_parcelas:integer('quantidade_parcelas').notNull().default(3),primeiro_vencimento:date('primeiro_vencimento').notNull(),data_acordo:date('data_acordo').notNull(),
@@ -238,7 +243,64 @@ export const migracao_pendencias = sqliteTable('migracao_pendencias', {
   resolvida_em:instant('resolvida_em'),resolvida_por:fk('resolvida_por',()=>usuarios.id),resolucao:text('resolucao'),
 },t=>[...checks(t),index('migracao_pendencias_lote_idx').on(t.lote,t.categoria,t.id),index('migracao_pendencias_resolvida_por_idx').on(t.resolvida_por),check('migracao_pendencias_resolucao',sql`(${t.resolvida_em} IS NULL)=(${t.resolvida_por} IS NULL)`)]);
 
-export const tables = { usuarios, usuario_permissoes, auditoria_eventos, documentos, carteiras, imobiliarias, fornecedores, profissionais, socios, categorias_despesa, contas_financeiras, imoveis, locatarios, unidades, contratos, obras, contrato_unidades, contrato_encargos, obra_atividades, obra_alocacoes_equipe, obra_socios, cobrancas, despesas, obra_equipe_atividades, aportes, obra_ajustes_caixa, obra_diario, obra_pendencias, cobranca_itens, negociacoes, recebimentos, pagamentos_despesa, obra_contratacoes, aporte_cotas, negociacao_parcelas, aporte_pagamentos, documento_vinculos, documento_imovel_vinculos, recebimento_alocacoes, migracao_pendencias };
+/** Normalised target for an operational expense; legacy display fields remain in DESPESAS. */
+export const despesa_classificacoes = sqliteTable('despesa_classificacoes', {
+  id:id(),...editable(),despesa_id:fk('despesa_id',()=>despesas.id).notNull(),imovel_id:fk('imovel_id',()=>imoveis.id).notNull(),unidade_id:fk('unidade_id',()=>unidades.id),
+},t=>[...checks(t),uniqueIndex('despesa_classificacoes_despesa_uq').on(t.despesa_id),index('despesa_classificacoes_imovel_idx').on(t.imovel_id,t.unidade_id,t.despesa_id),index('despesa_classificacoes_unidade_idx').on(t.unidade_id,t.despesa_id)]);
+/** Versioned distribution rules. Unit rules override the property rule for the same period. */
+export const rateio_regras = sqliteTable('rateio_regras', {
+  id:id(),...editable(),alvo_tipo:domain('alvo_tipo',['imovel','unidade'] as const).notNull(),imovel_id:fk('imovel_id',()=>imoveis.id).notNull(),unidade_id:fk('unidade_id',()=>unidades.id),
+  vigente_desde:str('vigente_desde',7).notNull(),vigente_ate:str('vigente_ate',7),
+},t=>[...checks(t),check('rateio_regras_alvo',sql`(${t.alvo_tipo}='imovel' AND ${t.unidade_id} IS NULL) OR (${t.alvo_tipo}='unidade' AND ${t.unidade_id} IS NOT NULL)`),
+  check('rateio_regras_competencia',sql`${t.vigente_desde} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]' AND CAST(substr(${t.vigente_desde},6,2) AS INTEGER) BETWEEN 1 AND 12 AND (${t.vigente_ate} IS NULL OR (${t.vigente_ate} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]' AND ${t.vigente_ate}>${t.vigente_desde}))`),
+  uniqueIndex('rateio_regras_imovel_periodo_uq').on(t.imovel_id,t.vigente_desde).where(sql`${t.alvo_tipo}='imovel'`),
+  uniqueIndex('rateio_regras_unidade_periodo_uq').on(t.unidade_id,t.vigente_desde).where(sql`${t.alvo_tipo}='unidade'`),
+  index('rateio_regras_vigencia_idx').on(t.imovel_id,t.unidade_id,t.vigente_desde,t.vigente_ate)]);
+export const rateio_regra_socios = sqliteTable('rateio_regra_socios', {
+  id:id(),...editable(),regra_id:fk('regra_id',()=>rateio_regras.id).notNull(),socio_id:fk('socio_id',()=>socios.id).notNull(),percentual:decimal('percentual').notNull(),ordem:integer('ordem').notNull(),
+},t=>[...checks(t),uniqueIndex('rateio_regra_socios_socio_uq').on(t.regra_id,t.socio_id),uniqueIndex('rateio_regra_socios_ordem_uq').on(t.regra_id,t.ordem),index('rateio_regra_socios_socio_idx').on(t.socio_id,t.regra_id),check('rateio_regra_socios_percentual',sql`${t.percentual}>0 AND ${t.percentual}<=10000`),check('rateio_regra_socios_ordem',sql`${t.ordem}>0`)]);
+/** Manual unit splits for a property expense; total is validated against the expense in the service transaction. */
+export const despesa_rateio_unidades = sqliteTable('despesa_rateio_unidades', {
+  id:id(),...editable(),despesa_id:fk('despesa_id',()=>despesas.id).notNull(),unidade_id:fk('unidade_id',()=>unidades.id).notNull(),valor:decimal('valor').notNull(),
+},t=>[...checks(t),uniqueIndex('despesa_rateio_unidades_uq').on(t.despesa_id,t.unidade_id),index('despesa_rateio_unidades_unidade_idx').on(t.unidade_id,t.despesa_id),check('despesa_rateio_unidades_valor',sql`${t.valor}>0`)]);
+
+/** Immutable versions of each monthly close; re-closing always appends a new snapshot. */
+export const rateio_fechamento_versoes = sqliteTable('rateio_fechamento_versoes', {
+  id:id(),...audit(),competencia:str('competencia',7).notNull(),versao:integer('versao').notNull(),motivo:text('motivo'),snapshot_json:text('snapshot_json').notNull(),
+  total_receitas:decimal('total_receitas').notNull(),total_despesas:decimal('total_despesas').notNull(),resultado_liquido:decimal('resultado_liquido').notNull(),
+},t=>[...checks(t),uniqueIndex('rateio_fechamento_versoes_competencia_uq').on(t.competencia,t.versao),index('rateio_fechamento_versoes_data_idx').on(t.competencia,t.versao),
+  check('rateio_fechamento_versoes_competencia',sql`${t.competencia} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]' AND CAST(substr(${t.competencia},6,2) AS INTEGER) BETWEEN 1 AND 12`),
+  check('rateio_fechamento_versoes_versao',sql`${t.versao}>0`),check('rateio_fechamento_versoes_json',sql`json_valid(${t.snapshot_json})`)]);
+
+/** One daily digest attempt per internal user; stores delivery state without email content. */
+export const email_resumos_diarios = sqliteTable('email_resumos_diarios', {
+  id: id(), data_resumo: date('data_resumo').notNull(), usuario_id: fk('usuario_id',()=>usuarios.id).notNull(),
+  email_destino: str('email_destino',254).notNull(), estado: text('estado',{ enum:['pendente','enviando','enviado','falhou'] }).notNull().default('pendente'),
+  tentativas: integer('tentativas').notNull().default(0), id_mensagem_google: str('id_mensagem_google',255), erro_resumido: str('erro_resumido',500),
+  criado_em: instant('criado_em').notNull().default(now), atualizado_em: instant('atualizado_em').notNull().default(now), enviado_em: instant('enviado_em'),
+}, t=>[...checks(t),uniqueIndex('email_resumos_diarios_destinatario_uq').on(t.data_resumo,t.usuario_id),
+  index('email_resumos_diarios_estado_idx').on(t.estado,t.data_resumo),check('email_resumos_diarios_tentativas',sql`${t.tentativas}>=0`),
+  check('email_resumos_diarios_envio',sql`(${t.estado}='enviado' AND ${t.enviado_em} IS NOT NULL) OR (${t.estado}!='enviado' AND ${t.enviado_em} IS NULL)`)]);
+
+export const email_preferencias = sqliteTable('email_preferencias', {
+  id: id(), ...editable(), usuario_id: fk('usuario_id', () => usuarios.id).notNull(),
+  preferencias: text('preferencias', { mode: 'json' }).$type<EmailPreferences>().notNull(),
+}, t => [...checks(t), uniqueIndex('email_preferencias_usuario_uq').on(t.usuario_id)]);
+
+export const assistente_solicitacoes = sqliteTable('assistente_solicitacoes', {
+  id:id(),...editable(),
+  created_by:fk('created_by',()=>usuarios.id).notNull(), updated_by:fk('updated_by',()=>usuarios.id).notNull(),
+  tela:domain('tela',['Visão geral','Carteiras','Imóveis','Unidades','Locatários','Contratos','Cobranças','Contas a pagar','Fornecedores','Fluxo de caixa','Rateios','Obras','Nova obra','Detalhe da obra','Usuários e permissões','Logs e auditoria','Migrações','Relatórios e exportações'] as const).notNull(),
+  pergunta:str('pergunta',1200).notNull(), resumo:str('resumo',1200), resposta:str('resposta',4000),
+  situacao:domain('situacao',['nova','em_andamento','resolvida'] as const).notNull().default('nova'),
+  lida_em:instant('lida_em'), lida_por:fk('lida_por',()=>usuarios.id),
+  resolvida_em:instant('resolvida_em'), resolvida_por:fk('resolvida_por',()=>usuarios.id),
+},t=>[...checks(t),index('assistente_solicitacoes_status_idx').on(t.situacao,t.lida_em,t.created_at),index('assistente_solicitacoes_criador_idx').on(t.created_by,t.created_at),
+  check('assistente_solicitacoes_leitura',sql`(${t.lida_em} IS NULL)=(${t.lida_por} IS NULL)`),
+  check('assistente_solicitacoes_resolucao',sql`(${t.situacao}='resolvida' AND ${t.resolvida_em} IS NOT NULL AND ${t.resolvida_por} IS NOT NULL) OR (${t.situacao}!='resolvida' AND ${t.resolvida_em} IS NULL AND ${t.resolvida_por} IS NULL)`)]);
+
+
+export const tables = { email_preferencias, usuarios, usuario_permissoes, auditoria_eventos, documentos, carteiras, imobiliarias, fornecedores, profissionais, socios, categorias_despesa, contas_financeiras, imoveis, locatarios, unidades, contratos, obras, contrato_unidades, contrato_encargos, obra_atividades, obra_alocacoes_equipe, obra_socios, cobrancas, despesas, despesa_classificacoes, obra_equipe_atividades, aportes, obra_ajustes_caixa, obra_diario, obra_pendencias, cobranca_itens, cobranca_item_unidades, negociacoes, recebimentos, pagamentos_despesa, obra_contratacoes, aporte_cotas, negociacao_parcelas, aporte_pagamentos, documento_vinculos, documento_imovel_vinculos, recebimento_alocacoes, migracao_pendencias, rateio_regras, rateio_regra_socios, despesa_rateio_unidades, rateio_fechamento_versoes, email_resumos_diarios, assistente_solicitacoes };
 export type EntityName = keyof typeof tables;
 export type EntityModels = { [K in EntityName]: typeof tables[K]['$inferSelect'] };
 export type EntityInserts = { [K in EntityName]: typeof tables[K]['$inferInsert'] };

@@ -1,5 +1,5 @@
 import { and, asc, eq, gte, inArray, like, lte, or } from 'drizzle-orm';
-import { categorias_despesa, despesas, fornecedores, pagamentos_despesa } from '../../db/schema.ts';
+import { categorias_despesa, despesa_classificacoes, despesas, fornecedores, imoveis, pagamentos_despesa, unidades } from '../../db/schema.ts';
 import { nextCode } from '../common/codes.ts';
 import { rethrowConflict } from '../common/database-errors.ts';
 import { BusinessRuleError, NotFoundError } from '../common/errors.ts';
@@ -12,6 +12,7 @@ const selection = {
   categoriaId: despesas.categoria_id, categoriaNome: categorias_despesa.nome, descricao: despesas.descricao, valor: despesas.valor,
   competencia: despesas.competencia, vencimento: despesas.vencimento, previsaoPagamento: despesas.previsao_pagamento,
   alocacaoTipo: despesas.alocacao_tipo, alocacaoReferencia: despesas.alocacao_referencia,
+  imovelId: despesa_classificacoes.imovel_id, unidadeId: despesa_classificacoes.unidade_id,
   tipoLancamento: despesas.tipo_lancamento, recorrencia: despesas.recorrencia, tipoDocumento: despesas.tipo_documento,
   numeroDocumento: despesas.numero_documento, dataEmissao: despesas.data_emissao, anexoNome: despesas.anexo_nome,
   formaPagamentoPrevista: despesas.forma_pagamento_prevista, contaFinanceiraPrevistaId: despesas.conta_financeira_prevista_id,
@@ -80,6 +81,7 @@ export async function listExpenses(query: ExpenseListQuery) {
     const rows = await db.select(selection).from(despesas)
       .innerJoin(fornecedores, eq(fornecedores.id, despesas.fornecedor_id))
       .leftJoin(categorias_despesa, eq(categorias_despesa.id, despesas.categoria_id))
+      .leftJoin(despesa_classificacoes, eq(despesa_classificacoes.despesa_id, despesas.id))
       .where(and(
         eq(despesas.origem, 'operacao'),
         query.categoriaId ? eq(despesas.categoria_id, query.categoriaId) : undefined,
@@ -104,7 +106,9 @@ export async function findExpense(id: string) {
   return withRead(async (db) => {
     const [row] = await db.select(selection).from(despesas)
       .innerJoin(fornecedores, eq(fornecedores.id, despesas.fornecedor_id))
-      .leftJoin(categorias_despesa, eq(categorias_despesa.id, despesas.categoria_id)).where(eq(despesas.id, id)).limit(1) as ExpenseRow[];
+      .leftJoin(categorias_despesa, eq(categorias_despesa.id, despesas.categoria_id))
+      .leftJoin(despesa_classificacoes, eq(despesa_classificacoes.despesa_id, despesas.id))
+      .where(eq(despesas.id, id)).limit(1) as ExpenseRow[];
     if (!row) return null;
     const states = await loadPaymentStates(db, [row]);
     return present(row, states.get(row.id)!);
@@ -133,16 +137,38 @@ export async function createExpense(input: ExpenseCreateDto, context: WriteConte
   try {
     const id = await withTransaction(context, async (db, audit) => {
       const codes = await db.select({ codigo: despesas.codigo }).from(despesas);
+      const allocationKind = (input.alocacaoTipo ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+      const allocationReference = input.alocacaoReferencia?.trim();
+      let imovelId: string | null = null;
+      let unidadeId: string | null = null;
+      if (allocationKind === 'imovel') {
+        if (!allocationReference) throw new BusinessRuleError('Selecione o imóvel vinculado à despesa.');
+        const [property] = await db.select({ id: imoveis.id }).from(imoveis)
+          .where(and(or(eq(imoveis.id, allocationReference), eq(imoveis.codigo, allocationReference)), eq(imoveis.ativo, true))).limit(1);
+        if (!property) throw new NotFoundError('Imóvel vinculado à despesa não encontrado ou inativo.');
+        imovelId = property.id;
+      } else if (allocationKind === 'unidade') {
+        if (!allocationReference) throw new BusinessRuleError('Selecione a unidade vinculada à despesa.');
+        const [unit] = await db.select({ id: unidades.id, imovelId: unidades.imovel_id }).from(unidades)
+          .where(and(or(eq(unidades.id, allocationReference), eq(unidades.codigo, allocationReference)), eq(unidades.ativo, true))).limit(1);
+        if (!unit) throw new NotFoundError('Unidade vinculada à despesa não encontrada ou inativa.');
+        const [property] = await db.select({ id: imoveis.id }).from(imoveis).where(and(eq(imoveis.id, unit.imovelId), eq(imoveis.ativo, true))).limit(1);
+        if (!property) throw new NotFoundError('O imóvel da unidade vinculada está inativo.');
+        imovelId = property.id;
+        unidadeId = unit.id;
+      }
       const [row] = await db.insert(despesas).values({
         codigo: nextCode('PAG', codes.map((item) => item.codigo), 4), fornecedor_id: input.fornecedorId, origem: 'operacao', categoria_id: input.categoriaId,
         descricao: input.descricao, valor: input.valor, competencia: input.competencia, vencimento: input.vencimento,
-        previsao_pagamento: input.previsaoPagamento, alocacao_tipo: input.alocacaoTipo, alocacao_referencia: input.alocacaoReferencia,
+        previsao_pagamento: input.previsaoPagamento, alocacao_tipo: input.alocacaoTipo, alocacao_referencia: allocationReference ?? null,
         tipo_lancamento: input.tipoLancamento, recorrencia: input.recorrencia, tipo_documento: input.tipoDocumento,
         numero_documento: input.numeroDocumento, data_emissao: input.dataEmissao, anexo_nome: input.anexoNome,
         forma_pagamento_prevista: input.formaPagamentoPrevista ?? null, conta_financeira_prevista_id: input.contaFinanceiraPrevistaId,
         conta_descricao_prevista: input.contaDescricaoPrevista, observacoes: input.observacoes,
         created_by: audit.created_by, updated_by: audit.updated_by,
       }).returning({ id: despesas.id });
+      if (imovelId) await db.insert(despesa_classificacoes).values({ despesa_id: row!.id, imovel_id: imovelId,
+        unidade_id: unidadeId, created_by: audit.created_by, updated_by: audit.updated_by });
       return row!.id;
     });
     return (await findExpense(id))!;

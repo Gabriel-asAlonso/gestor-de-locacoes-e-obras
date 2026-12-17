@@ -27,12 +27,12 @@ const sources = () => ({
 });
 const report = (id, f = filters, source = sources(), granted = permissions) => buildReportDocument(id, f, source, granted, stamp, '2026-11-16');
 
-test('permissões controlam a página, filtros e geração; rateios demonstrativos nunca são exportados', () => {
+test('permissões controlam a página, filtros e geração; rateio exige leitura própria', () => {
   assert.equal(canViewReports([]), false); assert.equal(canViewReports(['obras:ler']), true);
   assert.equal(hasReportPermission('cash', ['cobrancas:ler', 'despesas:ler']), false);
   assert.throws(() => report('charges', filters, sources(), ['cobrancas:ler']), /perfil/);
   assert.deepEqual(reportFilterOptions('charges', sources(), []), { properties: [], persons: [], statuses: [] });
-  assert.throws(() => report('statements'), /apuração real/);
+  assert.throws(() => report('statements'), /perfil/);
 });
 test('datas reais, ordem, limite e seleção vazia', () => {
   assert.match(validateReportFilters({ ...filters, start: '2026-02-30' }), /válidas/);

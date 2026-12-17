@@ -1,13 +1,20 @@
 "use client";
 
-import { AlertTriangle, Bug, KeyRound, Search, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, Bug, KeyRound, ShieldCheck, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { logsService, type AuditLogRecord, type LogSummary, type TechnicalLogRecord } from '../../services/logs.service';
 
 type Mode = 'audit' | 'technical';
 type Selected = { mode: Mode; value: AuditLogRecord | TechnicalLogRecord } | null;
 const EMPTY: LogSummary = { auditToday: 0, errors: 0, warnings: 0, critical: 0, authenticationFailures: 0 };
+const EMPTY_FILTERS = { requestId: '', eventCode: '', entity: '', level: '', from: '', to: '', userId: '' };
 const dateTime = (value: string) => new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'medium' }).format(new Date(value));
+const dateBoundary = (value: string, endOfDay = false) => {
+  if (!value) return undefined;
+  const date = new Date(`${value}T00:00:00`);
+  if (endOfDay) { date.setDate(date.getDate() + 1); date.setMilliseconds(date.getMilliseconds() - 1); }
+  return date.toISOString();
+};
 
 export function LogsPage({ canViewTechnical }: { canViewTechnical: boolean }) {
   const [mode, setMode] = useState<Mode>('audit');
@@ -15,10 +22,8 @@ export function LogsPage({ canViewTechnical }: { canViewTechnical: boolean }) {
   const [rows, setRows] = useState<Array<AuditLogRecord | TechnicalLogRecord>>([]);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
-  const [requestId, setRequestId] = useState('');
-  const [eventCode, setEventCode] = useState('');
-  const [entity, setEntity] = useState('');
-  const [level, setLevel] = useState('');
+  const [draftFilters, setDraftFilters] = useState(EMPTY_FILTERS);
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<Selected>(null);
@@ -26,13 +31,14 @@ export function LogsPage({ canViewTechnical }: { canViewTechnical: boolean }) {
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const filters = { page, limit: 25, requestId: requestId.trim() || undefined, eventCode: eventCode.trim() || undefined,
-        entity: mode === 'audit' ? entity.trim() || undefined : undefined, level: mode === 'technical' ? level || undefined : undefined };
-      const [nextSummary, result] = await Promise.all([logsService.summary(), mode === 'audit' ? logsService.audit(filters) : logsService.technical(filters)]);
+      const query = { page, limit: 25, requestId: filters.requestId.trim() || undefined, eventCode: filters.eventCode.trim() || undefined,
+        entity: mode === 'audit' ? filters.entity.trim() || undefined : undefined, level: mode === 'technical' ? filters.level || undefined : undefined,
+        from: dateBoundary(filters.from), to: dateBoundary(filters.to, true), userId: filters.userId.trim() || undefined };
+      const [nextSummary, result] = await Promise.all([logsService.summary(), mode === 'audit' ? logsService.audit(query) : logsService.technical(query)]);
       setSummary(nextSummary); setRows(result.data); setPages(Math.max(1, result.pagination.totalPages));
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Não foi possível carregar os registros.'); }
     finally { setLoading(false); }
-  }, [entity, eventCode, level, mode, page, requestId]);
+  }, [filters, mode, page]);
 
   useEffect(() => { queueMicrotask(() => { void load(); }); }, [load]);
   const chooseMode = (next: Mode) => { setMode(next); setPage(1); setSelected(null); };
@@ -48,11 +54,14 @@ export function LogsPage({ canViewTechnical }: { canViewTechnical: boolean }) {
     </div>
     <div className="logs-panel">
       <div className="logs-tabs" role="tablist"><button type="button" className={mode === 'audit' ? 'active' : ''} onClick={() => chooseMode('audit')}>Auditoria</button>{canViewTechnical && <button type="button" className={mode === 'technical' ? 'active' : ''} onClick={() => chooseMode('technical')}>Logs técnicos</button>}</div>
-      <form className="logs-filters" onSubmit={event => { event.preventDefault(); setPage(1); void load(); }}>
-        <label><Search aria-hidden="true" /><input value={requestId} onChange={event => setRequestId(event.target.value)} placeholder="Request ID" /></label>
-        <input value={eventCode} onChange={event => setEventCode(event.target.value)} placeholder="Código do evento" />
-        {mode === 'audit' ? <input value={entity} onChange={event => setEntity(event.target.value)} placeholder="Entidade" /> : <select value={level} onChange={event => setLevel(event.target.value)}><option value="">Todos os níveis</option><option value="debug">DEBUG</option><option value="info">INFO</option><option value="warn">WARN</option><option value="error">ERROR</option><option value="critical">CRITICAL</option></select>}
-        <button type="submit">Filtrar</button>
+      <form className="logs-filters" onSubmit={event => { event.preventDefault(); setPage(1); setFilters({ ...draftFilters }); }}>
+        <label className="logs-filter-field"><span>Request ID</span><input value={draftFilters.requestId} onChange={event => setDraftFilters(value => ({ ...value, requestId: event.target.value }))} placeholder="ID da requisição" /></label>
+        <label className="logs-filter-field"><span>Código do evento</span><input value={draftFilters.eventCode} onChange={event => setDraftFilters(value => ({ ...value, eventCode: event.target.value }))} placeholder="Código exato" /></label>
+        {mode === 'audit' ? <label className="logs-filter-field"><span>Entidade</span><input value={draftFilters.entity} onChange={event => setDraftFilters(value => ({ ...value, entity: event.target.value }))} placeholder="Nome exato" /></label> : <label className="logs-filter-field"><span>Nível</span><select value={draftFilters.level} onChange={event => setDraftFilters(value => ({ ...value, level: event.target.value }))}><option value="">Todos os níveis</option><option value="debug">DEBUG</option><option value="info">INFO</option><option value="warn">WARN</option><option value="error">ERROR</option><option value="critical">CRITICAL</option></select></label>}
+        <label className="logs-filter-field"><span>De</span><input type="date" value={draftFilters.from} max={draftFilters.to || undefined} onChange={event => setDraftFilters(value => ({ ...value, from: event.target.value }))} /></label>
+        <label className="logs-filter-field"><span>Até</span><input type="date" value={draftFilters.to} min={draftFilters.from || undefined} onChange={event => setDraftFilters(value => ({ ...value, to: event.target.value }))} /></label>
+        <label className="logs-filter-field"><span>ID do usuário</span><input value={draftFilters.userId} onChange={event => setDraftFilters(value => ({ ...value, userId: event.target.value }))} placeholder="UUID do usuário" /></label>
+        <div className="logs-filter-actions"><button type="submit">Filtrar</button><button type="button" className="logs-filter-clear" onClick={() => { setDraftFilters(EMPTY_FILTERS); setPage(1); setFilters({ ...EMPTY_FILTERS }); }}>Limpar</button></div>
       </form>
       {error && <div className="logs-error" role="alert"><span>{error}</span><button type="button" onClick={() => void load()}>Tentar novamente</button></div>}
       <div className="logs-table-wrap"><table><thead><tr><th>Data e hora</th><th>Evento</th><th>{mode === 'audit' ? 'Usuário' : 'Nível'}</th><th>{mode === 'audit' ? 'Entidade' : 'Endpoint'}</th><th>Request ID</th><th /></tr></thead><tbody>

@@ -49,12 +49,21 @@ const LAYOUTS: Record<ReportDocument['id'], Column[]> = {
     { label: 'Saída', weight: 82, fields: ['outgoing'], moneyKey: 'outgoing' },
     { label: 'Saldo acumulado', weight: 82, fields: ['running'], moneyKey: 'running' },
   ],
-  statements: [],
+  statements: [
+    { label: 'Imóvel / unidade / sócio', weight: 220, fields: ['id', 'property', 'unit', 'person', 'percentage', 'status'] },
+    { label: 'Recebido', weight: 76, fields: ['received'], moneyKey: 'received' },
+    { label: 'Pago', weight: 76, fields: ['paid'], moneyKey: 'paid' },
+    { label: 'Resultado do mês', weight: 76, fields: ['monthlyResult'], moneyKey: 'monthlyResult' },
+    { label: 'Saldo anterior', weight: 76, fields: ['priorBalance'], moneyKey: 'priorBalance' },
+    { label: 'Disponível', weight: 76, fields: ['available'], moneyKey: 'available' },
+    { label: 'Parcela do sócio', weight: 76, fields: ['partnerShare'], moneyKey: 'partnerShare' },
+    { label: 'Saldo negativo seguinte', weight: 76, fields: ['carryForward'], moneyKey: 'carryForward' },
+  ],
 };
 const HEADINGS = {
   contracts: ['Relatório de locações', 'Locações e contratos'], charges: ['Relatório de locações', 'Recebíveis'],
   expenses: ['Relatório financeiro', 'Despesas'], works: ['Relatório de obras', 'Obras e reparos'],
-  cash: ['Relatório financeiro', 'Fluxo de caixa'], statements: ['Prestação de contas', 'Demonstrativos'],
+  cash: ['Relatório financeiro', 'Fluxo de caixa'], statements: ['Prestação de contas interna', 'Resultado por imóvel e unidade'],
 };
 const numeric = (value: number | null | undefined) => value == null ? 'Não informado' : reportMoney(value);
 function reportSummary(model: ReportDocument) {
@@ -65,6 +74,7 @@ function reportSummary(model: ReportDocument) {
     case 'expenses': return { label: 'Pago', value: numeric(t.paid), side: [{ label: 'Valor lançado', value: numeric(t.amount) }, { label: 'Saldo em aberto', value: numeric(t.balance), accent: true }] };
     case 'works': return { label: 'Custo comprometido', value: numeric(t.committed), side: [{ label: 'Previsto + reserva', value: numeric(t.budget) }, { label: 'Pago a fornecedores', value: numeric(t.supplierPaid) }] };
     case 'cash': return { label: 'Entradas no recorte', value: numeric(t.incoming), side: [{ label: 'Saídas no recorte', value: numeric(t.outgoing) }, { label: 'Fechamento', value: numeric(model.rows.at(-1)?.running as number | undefined), accent: true }] };
+    case 'statements': return { label: 'Resultado líquido do mês', value: numeric(t.monthlyResult), side: [{ label: 'Recebido', value: numeric(t.received) }, { label: 'Pago', value: numeric(t.paid) }] };
     default: return { label: 'Aluguel mensal contratado', value: numeric(t.rent), side: [count] };
   }
 }
@@ -80,7 +90,8 @@ export async function createReportPdf(model: ReportDocument, suppliedFonts?: Rep
   const fonts: Record<Kind, PDFFont> = { body, emphasis, display };
   pdf.setTitle(model.title); pdf.setAuthor('Locações & Recebíveis'); pdf.setCreationDate(new Date(model.generatedAt)); pdf.setLanguage('pt-BR');
   const ink = rgb(23 / 255, 51 / 255, 77 / 255), muted = rgb(88 / 255, 103 / 255, 119 / 255), blue = rgb(49 / 255, 87 / 255, 164 / 255), attention = rgb(150 / 255, 62 / 255, 80 / 255), divider = rgb(212 / 255, 220 / 255, 228 / 255);
-  const width = 595.28, height = 841.89, margin = 48, content = width - 2 * margin, bottom = 66, leading = 10.5, rowPadding = 8;
+  const landscape = model.id === 'statements';
+  const width = landscape ? 841.89 : 595.28, height = landscape ? 595.28 : 841.89, margin = 40, content = width - 2 * margin, bottom = 54, leading = 10.5, rowPadding = 8;
   const weights = columns.reduce((sum, column) => sum + column.weight, 0), widths = columns.map(column => column.weight / weights * content);
   const ends = widths.map((_, index) => margin + widths.slice(0, index + 1).reduce((sum, value) => sum + value, 0));
   let page = pdf.addPage([width, height]), y = 0;
@@ -155,6 +166,14 @@ export async function createReportPdf(model: ReportDocument, suppliedFonts?: Rep
   function identity(row: ReportRow): Line[] {
     const result: Line[] = [];
     const add = (text: string, font: Kind = 'body', size = 8, isMuted = true, isAttention = false) => { for (const line of wrap(text, widths[0] - 8, size, font)) result.push({ text: line, font, size, muted: isMuted, attention: isAttention }); };
+    if (model.id === 'statements') {
+      add(sourceValue(row, 'property'), 'emphasis', 9.1, false);
+      add(`Unidade: ${sourceValue(row, 'unit')}`);
+      add(`Sócio: ${sourceValue(row, 'person')} · ${sourceValue(row, 'percentage')}`);
+      add(sourceValue(row, 'status'), 'body', 7.3, true, /incompleta/i.test(String(row.status)));
+      add(sourceValue(row, 'id'), 'body', 6.8);
+      return result;
+    }
     add(sourceValue(row, model.id === 'expenses' || model.id === 'cash' ? 'description' : model.id === 'works' ? 'title' : 'person'), 'emphasis', 9.1, false);
     if (model.id === 'expenses') add(`Fornecedor: ${sourceValue(row, 'person')}`);
     add(sourceValue(row, 'property'));

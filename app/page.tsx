@@ -64,6 +64,7 @@ import { FinanceSuppliersPage } from "./finance-suppliers-page";
 import { FinanceCashFlowPage } from "./finance-cash-flow-page";
 import { FinanceRateiosPage } from "./finance-rateios-page";
 import { ReportsPage } from "./reports-page";
+import { EmailNotificationSettings } from "./email-notification-settings";
 import { canViewReports } from "./reports-model";
 import { SupplierSelect, SupplierLinkEditor } from "./supplier-select";
 import { WorkPartnersPanel } from "./work-partners";
@@ -94,6 +95,8 @@ import { LogsPage } from "./components/logs/logs-page";
 import { MigrationsPage } from "./components/migrations/migrations-page";
 import { MissingDataBadge, MissingDataNotice, RecordGapsProvider, useIncompleteFirst, withoutPlaceholder } from "./components/migrations/record-gaps";
 import { SessionGate } from "./session-gate";
+import { AssistantWidget } from "./components/assistant/assistant-widget";
+import { MasterEscalationInbox } from "./components/assistant/master-escalation-inbox";
 import type { SessionInfo } from "./services/api-client";
 import { userAccessService, type ListedUser } from "./services/user-access.service";
 import { reportClientError } from "./services/client-observability";
@@ -115,7 +118,7 @@ import {
 type Status = "Vencida" | "Em aberto" | "Próxima" | "Parcial" | "Negociada" | "Recebida";
 type ExpenseStatus = "Pendente" | "Pago" | "Vencido";
 type AppModule = "Módulo 1" | "Módulo 2" | "Financeiro";
-type Page = "Visão geral" | "Carteiras" | "Imóveis" | "Unidades" | "Locatários" | "Contratos" | "Cobranças" | "Contas a pagar" | "Fornecedores" | "Fluxo de caixa" | "Rateios" | "Obras" | "Nova obra" | "Detalhe da obra" | "Usuários e permissões" | "Logs e auditoria" | "Migrações" | "Relatórios e exportações";
+type Page = "Visão geral" | "Carteiras" | "Imóveis" | "Unidades" | "Locatários" | "Contratos" | "Cobranças" | "Contas a pagar" | "Fornecedores" | "Fluxo de caixa" | "Rateios" | "Obras" | "Nova obra" | "Detalhe da obra" | "Usuários e permissões" | "Logs e auditoria" | "Migrações" | "Relatórios e exportações" | "Notificações por e-mail";
 const MODULE_LABEL: Record<AppModule, string> = { "Módulo 1": "Locações", "Módulo 2": "Obras", Financeiro: "Financeiro" };
 const PAGE_AREA: Partial<Record<Page, string>> = {
   Carteiras: "Estrutura", Imóveis: "Estrutura", Unidades: "Estrutura", Locatários: "Estrutura",
@@ -134,7 +137,7 @@ const PAGE_VIEW_PERMISSION: Partial<Record<Page, string>> = {
 const ADMINISTRATION_PAGES: Page[] = ["Usuários e permissões", "Logs e auditoria", "Migrações"];
 const MODULE_ONE_READ_PERMISSIONS = ['painel:ler', 'carteiras:ler', 'imoveis:ler', 'unidades:ler', 'locatarios:ler', 'contratos:ler', 'cobrancas:ler'];
 const breadcrumbTrail = (module: AppModule, page: Page) =>
-  (page === 'Relatórios e exportações' ? ['Documentos', page] : ADMINISTRATION_PAGES.includes(page) ? ["Administração", page] : [MODULE_LABEL[module], PAGE_AREA[page], page])
+  (page === 'Notificações por e-mail' ? ['Configurações', page] : page === 'Relatórios e exportações' ? ['Documentos', page] : ADMINISTRATION_PAGES.includes(page) ? ["Administração", page] : [MODULE_LABEL[module], PAGE_AREA[page], page])
     .filter((segment, index, list): segment is string => Boolean(segment) && segment !== list[index - 1]);
 type FormKind = "portfolio" | "property" | "unit" | "tenant" | "contract" | "charge" | "expense" | null;
 type ContentState = "ready" | "loading" | "error";
@@ -637,6 +640,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
   const canResolveMigrations = session.permissoes.includes('migracoes:resolver');
   const canEditContracts = session.permissoes.includes('contratos:editar');
   const canViewPage = useCallback((target: Page, module: AppModule = activeModule) => {
+    if (target === 'Notificações por e-mail') return ['cobrancas:ler', 'negociacoes:ler', 'recebimentos:ler'].some(permission => sessionPermissionSet.has(permission));
     if (target === 'Relatórios e exportações') return canViewReports([...sessionPermissionSet]);
     if (target === 'Visão geral') return module === 'Módulo 2' ? canUseModuleTwo : module === 'Financeiro' ? false : sessionPermissionSet.has('painel:ler');
     if (target === 'Contas a pagar') return module === 'Financeiro' && sessionPermissionSet.has('despesas:ler');
@@ -796,8 +800,8 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     toastTimerRef.current = null;
     setToast(null);
   };
-  const changePage = (next: Page) => {
-    const destinationModule = next === 'Contas a pagar' || next === 'Fornecedores' || next === 'Fluxo de caixa' || next === 'Rateios' ? 'Financeiro' : activeModule;
+  const changePage = (next: Page, requestedModule?: AppModule) => {
+    const destinationModule = requestedModule ?? (next === 'Contas a pagar' || next === 'Fornecedores' || next === 'Fluxo de caixa' || next === 'Rateios' ? 'Financeiro' : activeModule);
     if (!canViewPage(next, destinationModule)) return;
     if (destinationModule !== activeModule) setActiveModule(destinationModule);
     setPage(next);
@@ -807,7 +811,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     setCategoryFilter("Todas as categorias");
     setMenuOpen(false);
     setContentState(current => current === 'loading' ? current : navigator.onLine ? "ready" : "error");
-    if (next === 'Visão geral' && activeModule === 'Módulo 2') {
+    if (next === 'Visão geral' && destinationModule === 'Módulo 2') {
       void Promise.all([registryService.getWorkPanel(), registryService.listWorkFinances()]).then(([panel, finances]) => {
         setWorkPanel(panel);
         setWorkFinanceById(Object.fromEntries(finances.map((finance) => [finance.workDatabaseId, finance])));
@@ -815,11 +819,17 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     }
     window.requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "auto" }));
   };
+  const navigateFromAssistant = (destination: { page: string; module: string }) => {
+    const targetPage = (['Visão geral', 'Carteiras', 'Imóveis', 'Unidades', 'Locatários', 'Contratos', 'Cobranças', 'Contas a pagar', 'Fornecedores', 'Fluxo de caixa', 'Rateios', 'Obras', 'Relatórios e exportações'] as Page[]).find(candidate => candidate === destination.page);
+    const targetModule = (['Módulo 1', 'Módulo 2', 'Financeiro'] as AppModule[]).find(candidate => candidate === destination.module);
+    if (!targetPage || !targetModule || !canViewPage(targetPage, targetModule)) return;
+    changePage(targetPage, targetModule);
+  };
   const changeModule = (next: AppModule) => {
     if ((next === 'Módulo 1' && !canUseModuleOne) || (next === 'Módulo 2' && !canUseModuleTwo) || (next === 'Financeiro' && !canUseModuleFinanceiro)) return;
     if (next === activeModule) return;
     setActiveModule(next);
-    if (page === 'Relatórios e exportações') { setMenuOpen(false); return; }
+    if (page === 'Relatórios e exportações' || page === 'Notificações por e-mail') { setMenuOpen(false); return; }
     const nextPage: Page = canViewPage('Visão geral', next) ? 'Visão geral'
       : next === 'Módulo 2' ? 'Obras'
       : next === 'Financeiro' ? (canViewPage('Contas a pagar', next) ? 'Contas a pagar' : 'Fornecedores')
@@ -1150,6 +1160,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
           <span className="topbar-brand-mark" aria-hidden="true"><span>L</span><i /><span>R</span></span>
           <nav className="breadcrumb" aria-label="Trilha de navegação">{breadcrumbTrail(activeModule, page).map((segment, index, list) => <span key={`${index}-${segment}`} className={index === list.length - 1 ? "breadcrumb-current" : undefined} aria-current={index === list.length - 1 ? "page" : undefined}>{segment}</span>)}</nav>
         </div>
+        {session.usuario.perfilCodigo === 'master' && <MasterEscalationInbox />}
         <div className="topbar-context" title="Sessão protegida, permissões aplicadas e operações registradas na base."><span className="context-dot" /> Operação conectada</div>
       </header>
       <div className="content">
@@ -1160,6 +1171,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
         {(contentState === "ready" || !online) && <FilterStateContext.Provider value={Boolean(search || portfolioFilter !== "Todas as carteiras" || statusFilter !== "Todas" || categoryFilter !== "Todas as categorias")}><PortfolioOptionsContext.Provider value={portfolioRecords}><div className="page-enter" key={`${activeModule}-${page}`}>
           {page === "Usuários e permissões" && canViewAccessManagement && <AccessManagementPage entries={accessUsers} loading={accessUsersLoading} error={accessUsersError} currentUserId={session.usuario.id} actorRole={session.usuario.perfilCodigo} actorPermissions={session.permissoes} onRetry={() => { void loadAccessUsers(); }} onEntryChanged={(updated) => setAccessUsers(current => current.map(entry => entry.user.id === updated.user.id ? updated : entry))} onEntryAdded={(added) => setAccessUsers(current => [...current, added])} />}
           {page === "Logs e auditoria" && canViewLogs && <LogsPage canViewTechnical={canViewTechnicalLogs} />}
+          {page === "Notificações por e-mail" && canViewPage("Notificações por e-mail") && <EmailNotificationSettings session={session} />}
           {page === "Migrações" && canViewMigrations && <MigrationsPage canResolve={canResolveMigrations} />}
           {page === "Relatórios e exportações" && canViewReports(session.permissoes) && <ReportsPage permissions={session.permissoes} sources={{ contracts: contractRecords, charges: chargeRecords, expenses: expenseRecords, works: workRecordState, workFinances: workFinanceById, properties: propertyRecords, units: unitRecords }} />}
           {activeModule === "Módulo 1" && page === "Visão geral" && <DashboardPage charges={chargeRecords} negotiations={negotiationsByCharge} expenses={expenseRecords} properties={propertyRecords} units={unitRecords} contracts={contractRecords} onNavigate={(next, status) => { changePage(next); if (status) setStatusFilter(status); }} />}
@@ -1239,6 +1251,7 @@ function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () =
     {agencyModalOpen && <AgencyModal agencies={agencyRecords} onClose={() => setAgencyModalOpen(false)} onSave={saveAgency} />}
     {form && <EntityForm kind={form} portfolio={form === "portfolio" ? editingPortfolio : null} property={form === "property" ? editingProperty : null} unit={form === "unit" ? editingUnit : null} tenant={form === "tenant" ? editingTenant : null} documents={(form === "tenant" && editingTenant) || (form === "unit" && editingUnit) ? documentsByOwner[(editingTenant ?? editingUnit)!.id] ?? [] : []} categorizedDocuments={form === "property" && editingProperty ? categorizedDocumentsByOwner[editingProperty.id] ?? createEmptyCategorizedDocuments() : undefined} chargeSourceContract={form === "charge" ? chargeSourceContract : null} portfolioOptions={portfolioRecords} propertyOptions={propertyRecords} unitOptions={unitRecords} tenantOptions={tenantRecords} agencyOptions={agencyRecords} contractOptions={contractRecords} chargeOptions={chargeRecords} supplierOptions={supplierRecords} onClose={() => { setForm(null); setEditingPortfolio(null); setEditingProperty(null); setEditingUnit(null); setEditingTenant(null); setChargeSourceContract(null); }} onSave={saveForm} />}
     {toast && <SuccessToast message={toast} onClose={dismissToast} />}
+    <AssistantWidget screen={page} module={activeModule} permissions={session.permissoes} userId={session.usuario.id} onNavigate={navigateFromAssistant} />
   </main></RecordGapsProvider>;
 }
 
@@ -1247,7 +1260,7 @@ function SidebarGlyph({ name }: { name: string }) {
     "Operação": ClipboardList, "Estrutura": Landmark, "Locação": KeyRound, "Financeiro": WalletCards,
     "Visão geral": LayoutDashboard, "Carteiras": BriefcaseBusiness, "Imóveis": Building2, "Unidades": DoorOpen,
     "Locatários": UsersRound, "Contratos": FileSignature, "Cobranças": BadgeDollarSign, "Contas a pagar": CalendarClock, "Fornecedores": Handshake, "Fluxo de caixa": ArrowRightLeft, "Rateios": HandCoins,
-    "Obras": ClipboardList, "Cronograma": CalendarClock, "Equipe": UsersRound, "Usuários e permissões": ShieldCheck, "Logs e auditoria": Bug, "Migrações": ArrowRightLeft, "Relatórios e exportações": ArrowDownToLine,
+    "Obras": ClipboardList, "Cronograma": CalendarClock, "Equipe": UsersRound, "Usuários e permissões": ShieldCheck, "Logs e auditoria": Bug, "Migrações": ArrowRightLeft, "Relatórios e exportações": ArrowDownToLine, "Notificações por e-mail": AtSign,
   };
   const Glyph = glyphs[name] ?? FileSignature;
   return <span className="sidebar-glyph sidebar-glyph-lucide" aria-hidden="true"><Glyph strokeWidth={1.8} /></span>;
@@ -1383,6 +1396,7 @@ function Sidebar({ session, module, page, attentionCount, pendingUserCount, canV
             return <button type="button" key={entry.name} className={active ? "active" : ""} disabled={!entry.page} aria-current={active ? "page" : undefined} onClick={() => entry.page && onNavigate(entry.page)}><SidebarGlyph name={entry.name} /><span><strong>{entry.name}</strong><small>{entry.description}</small></span>{!entry.page && <b>Em breve</b>}</button>;
           })}</div>}
           {canViewPage('Relatórios e exportações') && <div className="sidebar-documents"><p className="sidebar-nav-label">Documentos</p>{item('Relatórios e exportações')}</div>}
+          {canViewPage('Notificações por e-mail') && <div className="sidebar-documents"><p className="sidebar-nav-label">Configurações</p>{item('Notificações por e-mail')}</div>}
           {canViewAdministration && <div className="sidebar-administration"><p className="sidebar-nav-label">Administração</p>{canViewPage('Usuários e permissões') && item("Usuários e permissões", pendingUserCount || undefined)}{canViewPage('Logs e auditoria') && item("Logs e auditoria")}{canViewPage('Migrações') && item("Migrações")}</div>}
         </nav>
       </div>
@@ -3199,6 +3213,16 @@ function ContractEditModal({ contract, onClose, onSave }: { contract: Contract; 
     if (invalidField) { setFormError("Revise os campos obrigatórios antes de salvar."); invalidField.focus(); return; }
     const data = new FormData(form);
     if (String(data.get("contractEnd")) < String(data.get("contractStart"))) { setFormError("O término deve ser posterior ao início."); return; }
+    const unitRentAllocations = contract.unitAllocations.map(unit => ({
+      unidadeId: unit.databaseId,
+      aluguelMensal: String(data.get(`contractUnitRent_${unit.databaseId}`) ?? "").trim().replace(",", "."),
+    }));
+    const unitRentTotal = unitRentAllocations.reduce((sum, unit) => sum + Math.round((Number(unit.aluguelMensal) || 0) * 100), 0);
+    if (unitRentAllocations.some(unit => Number(unit.aluguelMensal) <= 0) || unitRentTotal !== Math.round((Number(data.get("contractRent")) || 0) * 100)) {
+      setFormError("Informe o aluguel de cada unidade e confira se a soma é igual ao aluguel total do contrato.");
+      return;
+    }
+    data.set("contractUnitRentsJson", JSON.stringify(unitRentAllocations));
     data.set("contractDocumentName", documentName);
     setFormError("");
     setSaving(true);
@@ -3210,7 +3234,7 @@ function ContractEditModal({ contract, onClose, onSave }: { contract: Contract; 
     <header className="entity-form-hero"><span className="entity-form-mark" aria-hidden="true">CT</span><div><p>{contract.id} · {contract.property}</p><h2>Editar contrato</h2><span>{contract.tenant}</span></div><b>Modo de edição</b><button type="button" className="close-button" onClick={requestClose} aria-label="Fechar formulário"><X aria-hidden="true" /></button></header>
     <div className="entity-modal-body"><InlineFieldError message={formError} />
       <MissingDataNotice entidade="contratos" id={contract.databaseId} editHint="Corrija os campos abaixo; o aviso some sozinho quando o dado é preenchido." />
-      <aside className="contract-edit-policy" aria-label="O que pode ser alterado"><span aria-hidden="true"><Info /></span><div><strong>Vínculos preservados</strong><p>Imóvel, locatário, unidades ({contract.units.join(", ")}) e composição não mudam depois da emissão. Cobranças já emitidas mantêm os próprios valores.</p></div></aside>
+      <aside className="contract-edit-policy" aria-label="O que pode ser alterado"><span aria-hidden="true"><Info /></span><div><strong>Histórico preservado</strong><p>Imóvel, locatário, unidades e composição permanecem vinculados. Ajustar o aluguel de uma unidade vale para novas cobranças; as cobranças existentes mantêm os valores e a divisão registrados.</p></div></aside>
       <div className="form-grid entity-grid">
         <EntityFormSection index="01" title="Vigência" description="Datas do instrumento assinado. O término deve ser posterior ao início.">
           <label>Início da vigência<input name="contractStart" type="date" defaultValue={contract.startIso} required /></label>
@@ -3219,8 +3243,9 @@ function ContractEditModal({ contract, onClose, onSave }: { contract: Contract; 
           <label>Data de ocupação (opcional)<input name="contractOccupancyDate" type="date" defaultValue={contract.occupancyDate ?? ""} /></label>
           <label className="full-field">Finalidade<select name="contractPurpose" defaultValue={contract.purpose ?? ""}><option value="">Não informada</option>{optionsWith(["Comercial", "Residencial", "Industrial", "Mista", "Outra"], contract.purpose).map((option) => <option key={option}>{option}</option>)}</select></label>
         </EntityFormSection>
-        <EntityFormSection index="02" title="Valores e pagamento" description="Novos valores valem para as próximas cobranças.">
+        <EntityFormSection index="02" title="Valores e pagamento" description="A divisão por unidade deve fechar com o aluguel total; os novos valores valem para cobranças futuras.">
           <label>Aluguel base mensal<span className="input-with-suffix"><input name="contractRent" type="number" inputMode="decimal" min="0.01" step="0.01" defaultValue={contract.rent > 0 ? contract.rent.toFixed(2) : ""} required /><span className="input-suffix" aria-hidden="true">R$</span></span></label>
+          <div className="full-field contract-unit-rent-list"><div><strong>Aluguel por unidade</strong><small>Distribuição usada para atribuir recebimentos parciais ao imóvel correto.</small></div>{contract.unitAllocations.map(unit => <label key={unit.databaseId}>{unit.name}<span className="input-with-suffix"><input name={`contractUnitRent_${unit.databaseId}`} type="number" inputMode="decimal" min="0.01" step="0.01" defaultValue={unit.monthlyRent == null ? "" : unit.monthlyRent.toFixed(2)} required /><span className="input-suffix" aria-hidden="true">R$</span></span></label>)}<small className="contract-unit-rent-total">Soma informada precisa ser igual a {brl.format(contract.rent)}.</small></div>
           <label>Dia de vencimento<input name="contractDueDay" type="number" min="1" max="31" defaultValue={contract.due} required /></label>
           <label>Referência do pagamento<select name="contractPaymentReference" defaultValue={contract.paymentReference ?? ""}><option value="">Não informada</option>{optionsWith(["Mês corrente", "Mês vencido", "Mês antecipado"], contract.paymentReference).map((option) => <option key={option}>{option}</option>)}</select></label>
           <label>Forma preferencial<select name="contractPaymentMethod" defaultValue={contract.paymentMethod ?? ""}><option value="">Não informada</option>{optionsWith(["Boleto", "Pix", "Transferência", "Débito automático", "Outra"], contract.paymentMethod).map((option) => <option key={option}>{option}</option>)}</select></label>
@@ -3667,6 +3692,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
   const [contractPortfolio, setContractPortfolio] = useState(portfolioOptions[0]?.name ?? "");
   const [contractProperty, setContractProperty] = useState("");
   const [selectedUnits, setSelectedUnits] = useState<string[]>([]);
+  const [contractUnitRents, setContractUnitRents] = useState<Record<string, string>>({});
   const [contractStart, setContractStart] = useState("");
   const [contractRent, setContractRent] = useState("");
   const [contractAdjustmentIndex, setContractAdjustmentIndex] = useState("IPCA");
@@ -3738,6 +3764,12 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
     setSelectedUnits((current) => current.includes(unitId) ? current.filter((value) => value !== unitId) : [...current, unitId]);
     setFormError("");
   };
+  useEffect(() => {
+    if (selectedUnits.length === 1 && Number(contractRent) > 0) {
+      const [unitId] = selectedUnits;
+      setContractUnitRents(current => current[unitId!] === contractRent ? current : { ...current, [unitId!]: contractRent });
+    }
+  }, [selectedUnits, contractRent]);
   const addContractRule = () => setContractRules((current) => [...current, { name: "Outro", responsibility: "Locatário", calculation: "Valor variável", amount: 0, dueRule: "Mesmo dia do aluguel", recurrence: "Mensal", proofRequired: false }]);
   const addChargeItem = () => {
     const selectedContract = contractOptions.find((contract) => contract.id === chargeContractId);
@@ -3903,6 +3935,11 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
         }
         if (Number(values.get("contractRent")) <= 0) {
           setFormError("O aluguel base deve ser maior que zero.");
+          return;
+        }
+        const unitTotal = selectedUnits.reduce((sum, unitId) => sum + Math.round((Number(contractUnitRents[unitId]) || 0) * 100), 0);
+        if (selectedUnits.some(unitId => Number(contractUnitRents[unitId]) <= 0) || unitTotal !== Math.round(Number(values.get("contractRent")) * 100)) {
+          setFormError("Informe o aluguel de cada unidade e confira se a soma é igual ao aluguel total do contrato.");
           return;
         }
       }
@@ -4266,19 +4303,20 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
     </>}
     {kind === "contract" && <>
       <EntityFormSection index="01" title="Vínculos" description="Selecione carteira, imóvel, ao menos uma unidade disponível e locatário." className="contract-step contract-step-1" hidden={contractStep !== 1} hideHeader>
-        <label>Carteira<span className="portfolio-input-control"><select name="contractPortfolio" value={contractPortfolio} onChange={(event) => { setContractPortfolio(event.target.value); setContractProperty(""); setSelectedUnits([]); setFormError(""); }} required>{portfolioOptions.map((option) => <option key={option.id} value={option.name}>{option.name}</option>)}</select><BriefcaseBusiness aria-hidden="true" /></span></label>
-        <label>Imóvel<span className="portfolio-input-control"><select name="contractProperty" value={contractProperty} onChange={(event) => { setContractProperty(event.target.value); setSelectedUnits([]); setFormError(""); }} required><option value="" disabled>Selecione o imóvel</option>{contractProperties.map((option) => <option key={option.id} value={option.name}>{option.name}</option>)}</select><Building2 aria-hidden="true" /></span></label>
+        <label>Carteira<span className="portfolio-input-control"><select name="contractPortfolio" value={contractPortfolio} onChange={(event) => { setContractPortfolio(event.target.value); setContractProperty(""); setSelectedUnits([]); setContractUnitRents({}); setFormError(""); }} required>{portfolioOptions.map((option) => <option key={option.id} value={option.name}>{option.name}</option>)}</select><BriefcaseBusiness aria-hidden="true" /></span></label>
+        <label>Imóvel<span className="portfolio-input-control"><select name="contractProperty" value={contractProperty} onChange={(event) => { setContractProperty(event.target.value); setSelectedUnits([]); setContractUnitRents({}); setFormError(""); }} required><option value="" disabled>Selecione o imóvel</option>{contractProperties.map((option) => <option key={option.id} value={option.name}>{option.name}</option>)}</select><Building2 aria-hidden="true" /></span></label>
         <fieldset className="full-field check-field" aria-describedby="contract-units-help"><legend>Unidades vinculadas</legend>{contractUnits.map((option) => <label key={option.id}><input type="checkbox" name="contractUnits" value={option.id} checked={selectedUnits.includes(option.id)} onChange={() => toggleUnit(option.id)} />{option.name}</label>)}<p className="selection-hint" id="contract-units-help">{!contractProperty ? "Selecione um imóvel para ver suas unidades disponíveis." : contractUnits.length === 0 ? "Nenhuma unidade disponível ou elegível para este imóvel." : `${contractUnits.length} unidade${contractUnits.length === 1 ? " disponível" : "s disponíveis"} para o imóvel selecionado.`}</p></fieldset>
         <label>Locatário<span className="portfolio-input-control"><select name="contractTenant" defaultValue="" required><option value="" disabled>Selecione o locatário</option>{tenantOptions.map((option) => <option key={option.id} value={option.id}>{option.name} · {option.document}</option>)}</select><UsersRound aria-hidden="true" /></span></label>
         <label>Finalidade<span className="portfolio-input-control"><select name="contractPurpose" defaultValue="Comercial"><option>Comercial</option><option>Residencial</option><option>Industrial</option><option>Mista</option><option>Outra</option></select><Handshake aria-hidden="true" /></span></label>
       </EntityFormSection>
-      <EntityFormSection index="02" title="Vigência e valores" description="Início e fim são obrigatórios. O término deve ser posterior ao início." className="contract-step contract-step-2" hidden={contractStep !== 2} hideHeader>
+      <EntityFormSection index="02" title="Vigência e valores" description="Informe o aluguel total e como ele se divide entre as unidades." className="contract-step contract-step-2" hidden={contractStep !== 2} hideHeader>
         <label>Início da vigência<input name="contractStart" type="date" value={contractStart} onChange={(event) => setContractStart(event.target.value)} required /></label>
         <label>Fim da vigência<input name="contractEnd" type="date" min={contractStart || undefined} required /></label>
         <label>Data de ocupação (opcional)<input name="contractOccupancyDate" type="date" /></label>
         <label>Data de assinatura (opcional)<input name="contractSignatureDate" type="date" /></label>
         <label className="full-field">Primeira cobrança<span className="portfolio-input-control"><select name="contractFirstChargeRule" defaultValue="Proporcional desde a ocupação"><option>Proporcional desde a ocupação</option><option>Mês integral da vigência</option><option>Competência seguinte</option><option>Definida manualmente</option></select><ReceiptText aria-hidden="true" /></span></label>
         <label>Aluguel base mensal<span className="input-with-suffix"><input name="contractRent" type="number" inputMode="decimal" min="0.01" step="0.01" value={contractRent} onChange={(event) => setContractRent(event.target.value)} required /><span className="input-suffix" aria-hidden="true">R$</span></span></label>
+        <div className="full-field contract-unit-rent-list"><div><strong>Aluguel por unidade</strong><small>A soma precisa corresponder ao aluguel base mensal.</small></div>{selectedUnits.map(unitId => { const unit = contractUnits.find(option => option.id === unitId); return <label key={unitId}>{unit?.name ?? "Unidade"}<span className="input-with-suffix"><input name={`contractUnitRent_${unitId}`} type="number" inputMode="decimal" min="0.01" step="0.01" value={contractUnitRents[unitId] ?? ""} onChange={event => setContractUnitRents(current => ({ ...current, [unitId]: event.target.value }))} required /><span className="input-suffix" aria-hidden="true">R$</span></span></label>; })}<small className="contract-unit-rent-total">Total das unidades: {brl.format(selectedUnits.reduce((sum, unitId) => sum + (Number(contractUnitRents[unitId]) || 0), 0))}</small></div>
         <label>Dia de vencimento<input name="contractDueDay" type="number" min="1" max="31" defaultValue={10} required /></label>
         <label>Referência do pagamento<span className="portfolio-input-control"><select name="contractPaymentReference" defaultValue="Mês corrente"><option>Mês corrente</option><option>Mês vencido</option><option>Mês antecipado</option></select><RotateCcw aria-hidden="true" /></span></label>
         <label>Forma preferencial<span className="portfolio-input-control"><select name="contractPaymentMethod" defaultValue="Boleto"><option>Boleto</option><option>Pix</option><option>Transferência</option><option>Débito automático</option><option>Outra</option></select><WalletCards aria-hidden="true" /></span></label>
@@ -4308,7 +4346,7 @@ function EntityForm({ kind, portfolio, property, unit, tenant, documents: initia
         <FileField className="full-field" label="Contrato assinado" optional hint="PDF ou imagem do instrumento contratual." accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" value={contractDocumentName ? [contractDocumentName] : []} onChange={(names) => setContractDocumentName(names[0] ?? "")} onFilesChange={setContractDocumentFiles} />
         <label className="full-field">Observações internas<span className="portfolio-input-control"><textarea name="contractNotes" rows={3} /><ClipboardList aria-hidden="true" /></span></label>
       </EntityFormSection>
-      {contractStep === 5 && <section className="portfolio-review-screen full-field" aria-labelledby="contract-review-title"><header><p className="eyebrow">Validação dos dados</p><h3 id="contract-review-title">Confira o contrato antes de criar</h3><p>Revise as informações e volte a qualquer etapa para corrigir o que for necessário.</p></header><div className="portfolio-review-grid"><div><div><span>Vínculos</span><strong>{contractReviewTenant ? contractReviewTenant.name : "Locatário não selecionado"}</strong><small>{contractReviewValue(contractReview.contractPortfolio)} · {contractReviewValue(contractReview.contractProperty)}</small><small>{selectedUnits.length} unidade{selectedUnits.length === 1 ? "" : "s"}: {contractReviewUnitNames || "nenhuma"}</small><small>Finalidade: {contractReviewValue(contractReview.contractPurpose)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setContractStep(1)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Vigência e valores</span><strong>{contractReviewValue(contractReview.contractStart, "—")} → {contractReviewValue(contractReview.contractEnd, "—")}</strong><small>Aluguel base: {contractReview.contractRent?.trim() ? brl.format(Number(contractReview.contractRent)) : "Não informado"}</small><small>Vencimento dia {contractReviewValue(contractReview.contractDueDay)} · {contractReviewValue(contractReview.contractPaymentReference)}</small><small>Forma: {contractReviewValue(contractReview.contractPaymentMethod)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setContractStep(2)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Reajuste e composição</span><strong>{contractReview.contractAdjustmentIndex === "Sem reajuste" ? "Sem reajuste" : `${contractReviewValue(contractReview.contractAdjustmentIndex)} · a cada ${contractReviewValue(contractReview.contractAdjustmentPeriod, "—")} meses`}</strong><small>Multa {contractReviewValue(contractReview.contractLateFee, "0")}% · Juros {contractReviewValue(contractReview.contractMonthlyInterest, "0")}%/mês</small><small>{contractRules.length} {contractRules.length === 1 ? "item" : "itens"} na composição financeira</small></div><button type="button" className="portfolio-review-edit" onClick={() => setContractStep(3)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Garantia e documento</span><strong>{contractGuaranteeType}</strong><small>Contrato assinado: {contractDocumentName || "não anexado"}</small><small>Observações: {contractReviewValue(contractReview.contractNotes, "Não informadas")}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setContractStep(4)}><PencilLine aria-hidden="true" />Editar</button></div></div></section>}
+      {contractStep === 5 && <section className="portfolio-review-screen full-field" aria-labelledby="contract-review-title"><header><p className="eyebrow">Validação dos dados</p><h3 id="contract-review-title">Confira o contrato antes de criar</h3><p>Revise as informações e volte a qualquer etapa para corrigir o que for necessário.</p></header><div className="portfolio-review-grid"><div><div><span>Vínculos</span><strong>{contractReviewTenant ? contractReviewTenant.name : "Locatário não selecionado"}</strong><small>{contractReviewValue(contractReview.contractPortfolio)} · {contractReviewValue(contractReview.contractProperty)}</small><small>{selectedUnits.length} unidade{selectedUnits.length === 1 ? "" : "s"}: {contractReviewUnitNames || "nenhuma"}</small><small>Finalidade: {contractReviewValue(contractReview.contractPurpose)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setContractStep(1)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Vigência e valores</span><strong>{contractReviewValue(contractReview.contractStart, "—")} → {contractReviewValue(contractReview.contractEnd, "—")}</strong><small>Aluguel base: {contractReview.contractRent?.trim() ? brl.format(Number(contractReview.contractRent)) : "Não informado"}</small>{selectedUnits.map(unitId => { const unit = contractUnits.find(option => option.id === unitId); return <small key={unitId}>{unit?.name}: {brl.format(Number(contractReview[`contractUnitRent_${unitId}`]) || 0)}</small>; })}<small>Vencimento dia {contractReviewValue(contractReview.contractDueDay)} · {contractReviewValue(contractReview.contractPaymentReference)}</small><small>Forma: {contractReviewValue(contractReview.contractPaymentMethod)}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setContractStep(2)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Reajuste e composição</span><strong>{contractReview.contractAdjustmentIndex === "Sem reajuste" ? "Sem reajuste" : `${contractReviewValue(contractReview.contractAdjustmentIndex)} · a cada ${contractReviewValue(contractReview.contractAdjustmentPeriod, "—")} meses`}</strong><small>Multa {contractReviewValue(contractReview.contractLateFee, "0")}% · Juros {contractReviewValue(contractReview.contractMonthlyInterest, "0")}%/mês</small><small>{contractRules.length} {contractRules.length === 1 ? "item" : "itens"} na composição financeira</small></div><button type="button" className="portfolio-review-edit" onClick={() => setContractStep(3)}><PencilLine aria-hidden="true" />Editar</button></div><div><div><span>Garantia e documento</span><strong>{contractGuaranteeType}</strong><small>Contrato assinado: {contractDocumentName || "não anexado"}</small><small>Observações: {contractReviewValue(contractReview.contractNotes, "Não informadas")}</small></div><button type="button" className="portfolio-review-edit" onClick={() => setContractStep(4)}><PencilLine aria-hidden="true" />Editar</button></div></div></section>}
     </>}
     {kind === "charge" && <>
       <EntityFormSection index="01" title="Origem e competência" description="Selecione o contrato e classifique corretamente o lançamento." className="charge-origin-section charge-step charge-step-1" hidden={chargeStep !== 1} hideHeader>

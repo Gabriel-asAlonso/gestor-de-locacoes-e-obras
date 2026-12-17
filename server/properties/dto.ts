@@ -18,6 +18,21 @@ export const propertyCreateSchema = z.object({
 }).strict();
 export const propertyPatchSchema = propertyCreateSchema.partial().refine((value) => Object.keys(value).length > 0, { message: 'Informe ao menos um campo.' });
 export const propertyIdSchema = z.object({ id: z.string().uuid() }).strict();
+
+/** 3.2.2 — unidade inicial informada junto com o imóvel (sem imovelId: o imóvel é criado na mesma transação). */
+const initialUnitSchema = z.object({
+  nome: z.string().trim().min(1).max(200),
+  areaPrivativa: z.string().trim().regex(/^\d+(\.\d{1,2})?$/, 'Informe a área privativa da unidade (use até duas casas).'),
+  tipo: z.enum(domains.unidade).default('sala_comercial'),
+  codigoComercial: optionalText(40),
+}).strict();
+
+/** Criação atômica de imóvel com as suas unidades iniciais, numa única confirmação. */
+export const propertyWithUnitsCreateSchema = propertyCreateSchema.extend({
+  unidades: z.array(initialUnitSchema).min(1, 'Informe ao menos uma unidade.').max(100),
+}).strict();
+
 export type PropertyListQuery = z.infer<typeof propertyListQuerySchema>;
 export type PropertyCreateDto = z.infer<typeof propertyCreateSchema>;
 export type PropertyPatchDto = z.infer<typeof propertyPatchSchema>;
+export type PropertyWithUnitsCreateDto = z.infer<typeof propertyWithUnitsCreateSchema>;

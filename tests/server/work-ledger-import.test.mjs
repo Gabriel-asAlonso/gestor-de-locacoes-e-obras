@@ -9,6 +9,7 @@ const { openSqlite } = await import('../../db/local.ts');
 const auth = bearer(await loginAs(app, ADMIN));
 const system = { system: 'migracao:teste', reason: 'Importação de teste' };
 const TITULO = 'Obra Planilha Teste';
+const vencimentoParcial = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
 
 await importBatch({
   lote: 'lote-base',
@@ -24,7 +25,7 @@ const lote = {
   obras: [{ chave: 'o1', titulo: TITULO, aba: 'GERAL' }],
   fornecedores: ['Fornecedor Planilha A', 'Fornecedor Planilha B'],
   contratacoes: [
-    { obra: 'o1', fornecedor: 'Fornecedor Planilha A', descricao: 'Pagamentos da planilha (GERAL) – A', valorContratado: '300.50', dataContratacao: '2024-01-10', vencimento: '2026-12-01',
+    { obra: 'o1', fornecedor: 'Fornecedor Planilha A', descricao: 'Pagamentos da planilha (GERAL) – A', valorContratado: '300.50', dataContratacao: '2024-01-10', vencimento: vencimentoParcial,
       observacoes: 'Importado.', programado: '100.00', linhasProgramadas: ['01/12/2026 100,00 (L9)'],
       pagamentos: [{ dataPagamento: '2024-01-10', valor: '150.25', observacoes: 'GERAL L7 · NF 1' }, { dataPagamento: '2024-02-10', valor: '50.25', observacoes: 'GERAL L8' }] },
     { obra: 'o1', fornecedor: 'Fornecedor Planilha B', descricao: 'Pagamentos da planilha (GERAL) – B', valorContratado: '80.00', dataContratacao: '2025-05-05', vencimento: '2025-05-05',

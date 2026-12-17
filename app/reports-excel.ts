@@ -4,7 +4,7 @@ import type { ReportColumn, ReportDocument } from './reports-model';
 const COLOR = { ink: 'FF17334D', muted: 'FF586777', line: 'FFD4DCE4', blue: 'FF3157A4', attention: 'FF963E50', attentionBg: 'FFFBEFF1', white: 'FFFFFFFF' };
 const MONEY = '[$R$-pt-BR] #,##0.00;[Red]-[$R$-pt-BR] #,##0.00;[$R$-pt-BR] 0.00';
 const HEADER = 11, FIRST = HEADER + 1;
-const TITLES = { contracts: 'Locações e contratos', charges: 'Recebíveis', expenses: 'Despesas', works: 'Obras e reparos', cash: 'Fluxo de caixa', statements: 'Demonstrativos de rateio' };
+const TITLES = { contracts: 'Locações e contratos', charges: 'Recebíveis', expenses: 'Despesas', works: 'Obras e reparos', cash: 'Fluxo de caixa', statements: 'Resultado por imóvel e unidade' };
 type Summary = { label: string; key?: string; count?: boolean; closing?: boolean; accent?: boolean };
 const SUMMARIES: Record<ReportDocument['id'], Summary[]> = {
   contracts: [{ label: 'Aluguel mensal contratado', key: 'rent' }, { label: 'Contratos', count: true }],
@@ -12,7 +12,7 @@ const SUMMARIES: Record<ReportDocument['id'], Summary[]> = {
   expenses: [{ label: 'Pago', key: 'paid' }, { label: 'Valor lançado', key: 'amount' }, { label: 'Saldo em aberto', key: 'balance', accent: true }],
   works: [{ label: 'Custo comprometido', key: 'committed' }, { label: 'Previsto + reserva', key: 'budget' }, { label: 'Pago a fornecedores', key: 'supplierPaid' }],
   cash: [{ label: 'Entradas no recorte', key: 'incoming' }, { label: 'Saídas no recorte', key: 'outgoing' }, { label: 'Fechamento', key: 'running', closing: true, accent: true }],
-  statements: [],
+  statements: [{ label: 'Recebido', key: 'received' }, { label: 'Pago', key: 'paid' }, { label: 'Parcela dos sócios', key: 'partnerShare', accent: true }],
 };
 const font = (size = 10, color = COLOR.ink, bold = false): Partial<Font> => ({ name: 'Arial', size, color: { argb: color }, bold });
 const white = { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: COLOR.white } };
@@ -116,7 +116,7 @@ export async function createReportExcel(model: ReportDocument): Promise<Uint8Arr
     const columnIndex = model.columns.findIndex(col => col.key === item.key), sourceCell = item.count ? null : sheet.getCell(item.closing ? lastData : totalRow, columnIndex + 2);
     const amount = item.count ? model.rows.length : item.closing ? model.rows.at(-1)?.[item.key!] : model.totals[item.key!];
     const result = item.count ? Number(amount) : amount == null ? 'Não informado' : Number(amount) / 100;
-    const cell = merge(sheet, 7, left, 8, right, sourceCell && (model.rows.length || !item.closing) ? { formula: sourceCell.address, result } : result);
+    const cell = merge(sheet, 7, left, 8, right, model.id !== 'statements' && sourceCell && (model.rows.length || !item.closing) ? { formula: sourceCell.address, result } : result);
     cell.font = font(16, item.accent ? COLOR.blue : COLOR.ink, index === 0 || Boolean(item.accent)); cell.alignment = { vertical: 'middle', horizontal: index ? 'right' : 'left' };
     if (!item.count) cell.numFmt = MONEY;
   }

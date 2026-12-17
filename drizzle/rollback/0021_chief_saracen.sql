@@ -1,0 +1,3 @@
+DROP INDEX email_resumos_diarios_estado_idx;
+DROP INDEX email_resumos_diarios_destinatario_uq;
+DROP TABLE email_resumos_diarios;

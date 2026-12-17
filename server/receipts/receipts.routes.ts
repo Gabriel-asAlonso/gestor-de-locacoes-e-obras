@@ -1,9 +1,10 @@
+import { businessRoute } from '../modules/business-routes.ts';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../common/types.ts';
 import { created, noContent, ok } from '../common/http.ts';
 import { NotFoundError, ValidationError } from '../common/errors.ts';
-import { readJson, readParams, readQuery } from '../common/validation.ts';
+import { readJson, readParams } from '../common/validation.ts';
 import { requireAuth } from '../auth/auth.middleware.ts';
 import { requirePermission } from '../permissions/authorize.middleware.ts';
 import { PERMISSIONS } from '../permissions/permissions.ts';
@@ -13,9 +14,9 @@ import { addLinkedDocument, listLinkedDocuments, retireLinkedDocument } from '..
 
 export const receiptsRoutes = new Hono<AppEnv>();
 receiptsRoutes.use('*', requireAuth);
-receiptsRoutes.get('/', requirePermission(PERMISSIONS.RECEBIMENTOS_LER), async (c) => c.json(await listReceipts(readQuery(c, receiptListQuerySchema))));
-receiptsRoutes.get('/:id', requirePermission(PERMISSIONS.RECEBIMENTOS_LER), async (c) => { const row = await findReceipt(readParams(c, receiptIdSchema).id); if (!row) throw new NotFoundError('Recebimento não encontrado.'); return ok(c, row); });
-receiptsRoutes.post('/', requirePermission(PERMISSIONS.RECEBIMENTOS_REGISTRAR), async (c) => created(c, await createReceipt(await readJson(c, receiptCreateSchema), { actorId: c.get('user').id })));
+businessRoute(receiptsRoutes, 'GET', '/', PERMISSIONS.RECEBIMENTOS_LER, { query: receiptListQuerySchema }, async (c, { query }) => c.json(await listReceipts(query)));
+businessRoute(receiptsRoutes, 'GET', '/:id', PERMISSIONS.RECEBIMENTOS_LER, { params: receiptIdSchema }, async (c, { params }) => { const row = await findReceipt(params.id); if (!row) throw new NotFoundError('Recebimento não encontrado.'); return ok(c, row); });
+businessRoute(receiptsRoutes, 'POST', '/', PERMISSIONS.RECEBIMENTOS_REGISTRAR, { body: receiptCreateSchema }, async (c, { body }) => created(c, await createReceipt(body, { actorId: c.get('user').id })));
 receiptsRoutes.post('/:id/estornar', requirePermission(PERMISSIONS.RECEBIMENTOS_ESTORNAR), async (c) => ok(c, await reverseReceipt(readParams(c, receiptIdSchema).id, (await readJson(c, receiptReversalSchema)).motivo, { actorId: c.get('user').id })));
 receiptsRoutes.get('/:id/documentos', requirePermission(PERMISSIONS.RECEBIMENTOS_LER), async (c) => c.json(await listLinkedDocuments({ kind: 'recebimento', id: readParams(c, receiptIdSchema).id })));
 receiptsRoutes.post('/:id/documentos', requirePermission(PERMISSIONS.RECEBIMENTOS_REGISTRAR), async (c) => { const { id } = readParams(c, receiptIdSchema); const body = await c.req.parseBody(); if (!(body.arquivo instanceof File)) throw new ValidationError('Informe um arquivo válido.'); return created(c, await addLinkedDocument({ kind: 'recebimento', id }, body.arquivo, { actorId: c.get('user').id })); });

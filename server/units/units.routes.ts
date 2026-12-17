@@ -1,9 +1,10 @@
+import { businessRoute } from '../modules/business-routes.ts';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../common/types.ts';
 import { created, noContent, ok } from '../common/http.ts';
 import { NotFoundError, ValidationError } from '../common/errors.ts';
-import { readJson, readParams, readQuery } from '../common/validation.ts';
+import { readParams } from '../common/validation.ts';
 import { requireAuth } from '../auth/auth.middleware.ts';
 import { requirePermission } from '../permissions/authorize.middleware.ts';
 import { PERMISSIONS } from '../permissions/permissions.ts';
@@ -13,10 +14,10 @@ import { addLinkedDocument, listLinkedDocuments, retireLinkedDocument } from '..
 
 export const unitsRoutes = new Hono<AppEnv>();
 unitsRoutes.use('*', requireAuth);
-unitsRoutes.get('/', requirePermission(PERMISSIONS.UNIDADES_LER), async (c) => c.json(await listUnits(readQuery(c, unitListQuerySchema))));
-unitsRoutes.get('/:id', requirePermission(PERMISSIONS.UNIDADES_LER), async (c) => { const row = await findUnit(readParams(c, unitIdSchema).id); if (!row) throw new NotFoundError('Unidade não encontrada.'); return ok(c, row); });
-unitsRoutes.post('/', requirePermission(PERMISSIONS.UNIDADES_CRIAR), async (c) => created(c, await createUnit(await readJson(c, unitCreateSchema), { actorId: c.get('user').id })));
-unitsRoutes.patch('/:id', requirePermission(PERMISSIONS.UNIDADES_EDITAR), async (c) => ok(c, await updateUnit(readParams(c, unitIdSchema).id, await readJson(c, unitPatchSchema), { actorId: c.get('user').id })));
+businessRoute(unitsRoutes, 'GET', '/', PERMISSIONS.UNIDADES_LER, { query: unitListQuerySchema }, async (c, { query }) => c.json(await listUnits(query)));
+businessRoute(unitsRoutes, 'GET', '/:id', PERMISSIONS.UNIDADES_LER, { params: unitIdSchema }, async (c, { params }) => { const row = await findUnit(params.id); if (!row) throw new NotFoundError('Unidade não encontrada.'); return ok(c, row); });
+businessRoute(unitsRoutes, 'POST', '/', PERMISSIONS.UNIDADES_CRIAR, { body: unitCreateSchema }, async (c, { body }) => created(c, await createUnit(body, { actorId: c.get('user').id })));
+businessRoute(unitsRoutes, 'PATCH', '/:id', PERMISSIONS.UNIDADES_EDITAR, { params: unitIdSchema, body: unitPatchSchema }, async (c, { params, body }) => ok(c, await updateUnit(params.id, body, { actorId: c.get('user').id })));
 unitsRoutes.get('/:id/documentos', requirePermission(PERMISSIONS.UNIDADES_LER), async (c) => c.json(await listLinkedDocuments({ kind: 'unidade', id: readParams(c, unitIdSchema).id })));
 unitsRoutes.post('/:id/documentos', requirePermission(PERMISSIONS.UNIDADES_EDITAR), async (c) => { const { id } = readParams(c, unitIdSchema); const body = await c.req.parseBody(); if (!(body.arquivo instanceof File)) throw new ValidationError('Informe um arquivo válido.'); return created(c, await addLinkedDocument({ kind: 'unidade', id }, body.arquivo, { actorId: c.get('user').id })); });
 unitsRoutes.delete('/:id/documentos/:documentId', requirePermission(PERMISSIONS.UNIDADES_EDITAR), async (c) => { const params = readParams(c, z.object({ id: z.string().uuid(), documentId: z.string().uuid() }).strict()); await retireLinkedDocument({ kind: 'unidade', id: params.id }, params.documentId, { actorId: c.get('user').id }); return noContent(c); });

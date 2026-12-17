@@ -114,7 +114,7 @@ Todos os campos opcionais usam NULL para ausência, não textos vazios, datas fi
 
 ## 3. Lista completa de entidades propostas
 
-O catálogo contém 39 entidades: cadastros, vínculos, movimentos e históricos. E35 é alternativa condicionada à decisão sobre agenda, não criação obrigatória. E39 formaliza o vínculo documental com imóveis aprovado durante a integração das telas patrimoniais. S nas demais identifica extração/normalização de informações existentes ou suporte técnico proposto.
+O catálogo contém 49 entidades descritas: cadastros, vínculos, movimentos e históricos. E35 é alternativa condicionada à decisão sobre agenda, não criação obrigatória; as outras 48 entidades correspondem ao schema implementado. E39 formaliza o vínculo documental com imóveis aprovado durante a integração das telas patrimoniais. E41 e E42 registram o resumo diário e as preferências de e-mail. E43–E48 dão suporte à classificação de despesas, às regras de participação, à composição das cobranças por unidade e aos fechamentos mensais versionados.
 
 | ID | Entidade | Classe | Origem/condição |
 | --- | --- | --- | --- |
@@ -129,7 +129,7 @@ O catálogo contém 39 entidades: cadastros, vínculos, movimentos e históricos
 | E09 | categorias_despesa | Domínio cadastral | S: categorias usadas nos formulários/filtros |
 | E10 | contas_financeiras | Cadastro | S/D12: substitui nomes livres de conta |
 | E11 | contratos | Registro contratual | E; ciclo de vida S/D04 |
-| E12 | contrato_unidades | Associativa N:N | E: lista de unidades do contrato |
+| E12 | contrato_unidades | Associativa N:N com valor | E: unidades do contrato e aluguel mensal por unidade |
 | E13 | contrato_encargos | Regra contratual | E: encargos; fonte de valor D05 |
 | E14 | cobrancas | Transacional | E; unicidade D06 |
 | E15 | cobranca_itens | Composição transacional | E |
@@ -158,6 +158,14 @@ O catálogo contém 39 entidades: cadastros, vínculos, movimentos e históricos
 | E38 | auditoria_eventos | Histórico técnico | S: autoria/mudanças necessárias para rastreabilidade |
 | E39 | documento_imovel_vinculos | Associativa documento–imóvel por tópico | Integração aprovada das telas de imóveis |
 | E40 | usuario_permissoes | Associativa de autorização | Fase 4: concessões explícitas por usuário |
+| E41 | email_resumos_diarios | Histórico técnico de envio | Resumo diário interno, idempotência por usuário/data e estado da tentativa |
+| E42 | email_preferencias | Preferências de envio | Horário, fuso e assuntos configurados por usuário |
+| E43 | despesa_classificacoes | Associativa 1:0..1 | Vínculo normalizado da despesa com imóvel e, opcionalmente, unidade |
+| E44 | rateio_regras | Regra temporal | Percentuais por imóvel ou exceção por unidade e competência |
+| E45 | rateio_regra_socios | Associativa com percentual | Sócios participantes de cada versão de regra |
+| E46 | despesa_rateio_unidades | Associativa com valor | Divisão manual de uma despesa de imóvel entre suas unidades |
+| E47 | cobranca_item_unidades | Snapshot associativo | Valor de cada item de cobrança atribuído a uma unidade pelo aluguel vigente na emissão |
+| E48 | rateio_fechamento_versoes | Histórico imutável | Snapshot da apuração e dos demonstrativos fechados por competência/versão |
 
 ## 4. Dicionário de entidades por módulo
 
@@ -353,8 +361,9 @@ Finalidade: vínculo de várias unidades no mesmo contrato. Telas: contrato, car
 | --- | --- | --- | --- | --- | --- |
 | contrato_id | UUID | Sim | Com unidade_id | — | PK/FK → contratos.id |
 | unidade_id | UUID | Sim | Com contrato_id | — | PK/FK → unidades.id |
+| aluguel_mensal | DECIMAL(15,2) | Sim em novos contratos; pode ser NULL no legado multiunidade | — | NULL legado | Aluguel mensal da unidade; soma deve coincidir com contratos.aluguel_mensal |
 
-Relação N:N ao longo do tempo. PK(contrato_id, unidade_id) evita repetição. Todas as unidades devem pertencer ao imóvel do contrato; essa igualdade entre tabelas exige garantia transacional/trigger. A exclusividade de contratos simultâneos é D03, não um UNIQUE simples em unidade_id. Remover vínculo somente em rascunho e sem dependentes; demais casos RESTRICT.
+Relação N:N ao longo do tempo. PK(contrato_id, unidade_id) evita repetição. Todas as unidades devem pertencer ao imóvel do contrato; essa igualdade entre tabelas exige garantia transacional/trigger. Novos contratos exigem aluguel positivo por unidade e soma igual ao aluguel total. Em contratos emitidos, o vínculo não pode mudar; o valor unitário pode ser ajustado e auditado. Cobranças já emitidas mantêm o snapshot próprio da composição por unidade. A exclusividade de contratos simultâneos é D03, não um UNIQUE simples em unidade_id. Remover vínculo somente em rascunho e sem dependentes; demais casos RESTRICT.
 
 ### E13 — contrato_encargos
 
@@ -805,6 +814,126 @@ Finalidade: pontos deixados em aberto por uma importação de dados do cliente (
 
 Campos de resolução ambos nulos ou ambos preenchidos. Reabrir limpa a resolução; o histórico fica na auditoria.
 
+### E41 — email_resumos_diarios
+
+Finalidade: registrar uma tentativa de resumo diário interno por usuário e data, sem persistir o conteúdo financeiro do e-mail.
+
+| Campo | Tipo sugerido | Obrigatório | Único | Padrão | Observação/FK |
+| --- | --- | --- | --- | --- | --- |
+| data_resumo | DATE | Sim | Com usuario_id | — | Dia local coberto pelo resumo |
+| usuario_id | UUID | Sim | Com data_resumo | — | FK → usuarios.id |
+| email_destino | VARCHAR(254) | Sim | Não | — | Destinatário registrado para a tentativa |
+| estado | VARCHAR(20) | Sim | Não | pendente | pendente/enviando/enviado/falhou |
+| tentativas | INTEGER | Sim | Não | 0 | Não negativo |
+| id_mensagem_google | VARCHAR(255) | Não | Não | NULL | Identificador retornado pelo Gmail |
+| erro_resumido | VARCHAR(500) | Não | Não | NULL | Erro técnico resumido, sem conteúdo do resumo |
+| criado_em | TIMESTAMP UTC | Sim | Não | Agora | — |
+| atualizado_em | TIMESTAMP UTC | Sim | Não | Agora | — |
+| enviado_em | TIMESTAMP UTC | Condicional | Não | NULL | Obrigatório somente quando estado=enviado |
+
+PK: id. UNIQUE(data_resumo, usuario_id) impede reservar duas tentativas para o mesmo usuário/dia. Índice (estado, data_resumo) apoia a seleção das tentativas. FK de usuário usa RESTRICT. O registro armazena aceitação/erro da API, não comprova entrega ou leitura na caixa postal.
+
+### E42 — email_preferencias
+
+Finalidade: armazenar horário, fuso e assuntos incluídos no resumo do usuário. Tela: Configurações → Notificações por e-mail.
+
+| Campo | Tipo sugerido | Obrigatório | Único | Padrão | Observação/FK |
+| --- | --- | --- | --- | --- | --- |
+| usuario_id | UUID | Sim | Sim | — | FK → usuarios.id; uma configuração por usuário |
+| preferencias | JSON | Sim | Não | — | Preferências validadas pela aplicação |
+| created_at | TIMESTAMP UTC | Sim | Não | Agora | Autoria comum; created_by → usuarios.id |
+| updated_at | TIMESTAMP UTC | Sim | Não | Agora | Autoria comum; updated_by → usuarios.id |
+
+PK: id. UNIQUE(usuario_id). Inserções e alterações exigem contexto de auditoria; mudanças guardam os estados anterior e novo sem registrar credenciais do Gmail. A FK de usuário usa RESTRICT.
+
+### E43 — despesa_classificacoes
+
+Finalidade: normalizar o imóvel e a unidade associados a uma despesa operacional. Mantém os campos legados de apresentação em `despesas` e permite localizar despesas sem comparar texto/código livre. Uma despesa tem no máximo uma classificação.
+
+| Campo | Tipo sugerido | Obrigatório | Único | Padrão | Observação/FK |
+| --- | --- | --- | --- | --- | --- |
+| despesa_id | UUID | Sim | Sim | — | FK → despesas.id; classificação 1:0..1 |
+| imovel_id | UUID | Sim | Não | — | FK → imoveis.id |
+| unidade_id | UUID | Não | Não | NULL | FK → unidades.id; deve pertencer ao imóvel informado |
+| created_at / created_by | TIMESTAMP / UUID | Sim / Não | — | Agora | Autoria comum |
+| updated_at / updated_by | TIMESTAMP / UUID | Sim / Não | — | Agora | Autoria comum |
+
+PK: id. A criação da classificação e da despesa ocorre na mesma transação. Se `unidade_id` estiver preenchido, o serviço confere que a unidade pertence ao imóvel. A migração normaliza referências antigas por UUID ou código cadastral; referências sem correspondência permanecem sem classificação para revisão, sem descartar a despesa original.
+
+### E44 — rateio_regras
+
+Finalidade: guardar versões temporais da participação no resultado de cada imóvel e das exceções por unidade. Tela: Financeiro → Rateios. `vigente_ate` é exclusivo: a versão vale desde `vigente_desde` até o mês anterior ao limite.
+
+| Campo | Tipo sugerido | Obrigatório | Único | Padrão | Observação/FK |
+| --- | --- | --- | --- | --- | --- |
+| alvo_tipo | VARCHAR(20) | Sim | Não | — | `imovel` ou `unidade` |
+| imovel_id | UUID | Sim | Não | — | FK → imoveis.id; contexto da regra |
+| unidade_id | UUID | Condicional | Com competência | NULL | FK → unidades.id; preenchido apenas para regra específica |
+| vigente_desde | CHAR(7) | Sim | Com destino | — | Competência inicial `AAAA-MM` |
+| vigente_ate | CHAR(7) | Não | — | NULL | Competência final exclusiva; NULL significa vigente sem limite |
+| created_at / created_by | TIMESTAMP / UUID | Sim / Não | — | Agora | Autoria comum |
+| updated_at / updated_by | TIMESTAMP / UUID | Sim / Não | — | Agora | Autoria comum |
+
+PK: id. UNIQUE parcial por imóvel/competência ou unidade/competência. Alterar a regra de uma competência cria uma versão; a anterior termina na competência escolhida e as próximas versões existentes limitam o novo intervalo. Regra de unidade substitui a do imóvel; sem exceção a unidade herda a regra do imóvel. Total parcial pode ser salvo como rascunho; serviços de apuração e fechamento devem bloquear até 100%.
+
+### E45 — rateio_regra_socios
+
+Finalidade: associar cada versão de regra aos sócios cadastrados e guardar o percentual daquela participação.
+
+| Campo | Tipo sugerido | Obrigatório | Único | Padrão | Observação/FK |
+| --- | --- | --- | --- | --- | --- |
+| regra_id | UUID | Sim | Com socio_id | — | FK → rateio_regras.id |
+| socio_id | UUID | Sim | Com regra_id | — | FK → socios.id |
+| percentual | DECIMAL(7,2) | Sim | Não | — | Maior que zero e até 100; soma pode ser incompleta no rascunho |
+| ordem | SMALLINT | Sim | Com regra_id | — | Ordem estável da apresentação |
+| created_at / created_by | TIMESTAMP / UUID | Sim / Não | — | Agora | Autoria comum |
+| updated_at / updated_by | TIMESTAMP / UUID | Sim / Não | — | Agora | Autoria comum |
+
+PK: id. UNIQUE(regra_id, socio_id) e UNIQUE(regra_id, ordem). Soma dos percentuais é uma validação transacional: rascunhos podem ficar abaixo de 100%, nunca acima; apuração/fechamento exige exatamente 100%. A troca de percentuais é auditada e as versões anteriores de regra mantêm seus próprios sócios/valores.
+
+### E46 — despesa_rateio_unidades
+
+Finalidade: guardar a divisão manual de uma única despesa vinculada diretamente a imóvel entre unidades do próprio imóvel.
+
+| Campo | Tipo sugerido | Obrigatório | Único | Padrão | Observação/FK |
+| --- | --- | --- | --- | --- | --- |
+| despesa_id | UUID | Sim | Com unidade_id | — | FK → despesas.id |
+| unidade_id | UUID | Sim | Com despesa_id | — | FK → unidades.id; deve pertencer ao imóvel da despesa |
+| valor | DECIMAL(15,2) | Sim | Não | — | Parcela positiva em BRL |
+| created_at / created_by | TIMESTAMP / UUID | Sim / Não | — | Agora | Autoria comum |
+| updated_at / updated_by | TIMESTAMP / UUID | Sim / Não | — | Agora | Autoria comum |
+
+PK: id. UNIQUE(despesa_id, unidade_id). Uma despesa sem linhas permanece no nível do imóvel. Ao incluir linhas, a soma deve ser exatamente igual ao valor integral da despesa; essa validação e a verificação das unidades são atômicas no serviço. Os registros de origem e de divisão não duplicam o valor lançado.
+
+### E47 — cobranca_item_unidades
+
+Finalidade: congelar a composição por unidade de cada item da cobrança, permitindo distribuir recebimentos parciais sem consultar valores atuais do contrato. O valor é calculado a partir da proporção de aluguel por unidade vigente na emissão e fica imutável junto ao item.
+
+| Campo | Tipo sugerido | Obrigatório | Único | Padrão | Observação/FK |
+| --- | --- | --- | --- | --- | --- |
+| cobranca_item_id | UUID | Sim | Com unidade_id | — | FK → cobranca_itens.id |
+| unidade_id | UUID | Sim | Com cobranca_item_id | — | FK → unidades.id; deve integrar o contrato da cobrança |
+| valor | DECIMAL(15,2) | Sim | Não | — | Parcela positiva em BRL |
+| created_at / created_by | TIMESTAMP / UUID | Sim / Não | — | Agora | Autoria e auditoria |
+
+PK: id. UNIQUE(cobranca_item_id, unidade_id). Registros são append-only; correções financeiras usam o fluxo de estorno. O item precisa ter composição por unidade exata para emissão futura; cobranças legadas sem divisão conhecida são sinalizadas na apuração.
+
+### E48 — rateio_fechamento_versoes
+
+Finalidade: preservar cada fechamento mensal e cada correção posterior, sem sobrescrever demonstrativos anteriores.
+
+| Campo | Tipo sugerido | Obrigatório | Único | Padrão | Observação/FK |
+| --- | --- | --- | --- | --- | --- |
+| competencia | CHAR(7) | Sim | Com versao | — | `AAAA-MM` |
+| versao | INTEGER | Sim | Com competencia | — | Começa em 1 e cresce a cada correção |
+| motivo | TEXT | Não | — | NULL | Correção exige justificativa |
+| snapshot_json | JSON | Sim | — | — | Apuração, movimentos agregados e demonstrativos daquela versão |
+| total_receitas / total_despesas | DECIMAL(15,2) | Sim | — | — | Valores realizados no período |
+| resultado_liquido | DECIMAL(15,2) | Sim | — | — | Pode ser negativo |
+| created_at / created_by | TIMESTAMP / UUID | Sim / Não | — | Agora | Data, hora e autoria do fechamento |
+
+PK: id. UNIQUE(competencia, versao). Atualização e exclusão são bloqueadas; uma correção insere nova versão, com o motivo e o snapshot integral. Resultados negativos são preservados para compensação futura no mesmo imóvel/unidade.
+
 ## 5. Relacionamentos, associativas e estados
 
 ### 5.1 Relações operacionais consolidadas
@@ -872,15 +1001,27 @@ Cardinalidades abaixo são do pai para o filho. `1:N` permite zero filhos, salvo
 | Usuário → Evento de auditoria | 1:N | auditoria_eventos.ator_usuario_id | Condicional | Processo sem humano usa contexto_ator |
 | Usuário → autoria/edição | 1:N | created_by/updated_by nos conjuntos A/U | Condicional | Todos os alvos explicitados nos conjuntos comuns |
 | Movimento original → estorno | 1:0..1 | estorno_de_id em E16/E21/E31/E32 | Não | FK à mesma tabela, UNIQUE não nulo |
+| Despesa → Classificação patrimonial | 1:0..1 | despesa_classificacoes.despesa_id | Não | Guarda o imóvel e, se informado, uma unidade |
+| Imóvel → Classificação de despesa | 1:N | despesa_classificacoes.imovel_id | Sim | Identifica o contexto patrimonial do custo |
+| Unidade → Classificação de despesa | 1:N | despesa_classificacoes.unidade_id | Não | Se informada, deve pertencer ao imóvel da classificação |
+| Imóvel/Unidade → Regra de rateio | 1:N | rateio_regras.imovel_id / unidade_id | Condicional | Versões por competência; regra específica de unidade substitui a do imóvel |
+| Regra → Participação de sócio | 1:N | rateio_regra_socios.regra_id | Sim | Guarda percentual da versão, sem depender do cadastro corrente |
+| Despesa → Rateio manual por unidade | 1:N | despesa_rateio_unidades.despesa_id | Não | Soma integral conferida pelo serviço; não duplica o lançamento |
+| Item de cobrança → Composição por unidade | 1:N | cobranca_item_unidades.cobranca_item_id | Sim em novas cobranças | Snapshot imutável usado nos recebimentos parciais |
+| Unidade → Composição de cobrança | 1:N | cobranca_item_unidades.unidade_id | Sim | Unidade vinculada ao contrato que originou a cobrança |
+| Usuário → Versão de fechamento | 1:N | rateio_fechamento_versoes.created_by | Não | Autoria do fechamento e de cada nova versão |
 
 ### 5.2 Por que as associativas existem
 
 | Associativa | N:N representado | Atributo do vínculo | PK/controle |
 | --- | --- | --- | --- |
-| contrato_unidades | Contrato ↔ Unidade | Vínculo contratual, sem valor unitário definido | PK composta |
+| contrato_unidades | Contrato ↔ Unidade | Vínculo contratual e aluguel mensal da unidade | PK composta |
 | recebimento_alocacoes | Recebimento ↔ Item/Parcela | Valor aplicado | UUID + unicidade por destino tipado |
 | obra_alocacoes_equipe | Obra ↔ Profissional | Função, período, modalidade, quantidade, tarifa | UUID; múltiplas alocações permitidas |
 | obra_equipe_atividades | Alocação ↔ Atividade | Associação operacional | PK composta |
+| rateio_regra_socios | Versão da regra ↔ Sócio | Percentual e ordem da participação | UUID; único por regra/sócio e por regra/ordem |
+| despesa_rateio_unidades | Despesa comum ↔ Unidade | Valor alocado | UUID; único por despesa/unidade e total integral validado pelo serviço |
+| despesa_classificacoes | Despesa → Imóvel/Unidade | Contexto patrimonial normalizado | Um vínculo por despesa; a despesa continua sendo o único lançamento financeiro |
 | obra_contratacoes + despesas | Obra ↔ Fornecedor | Objeto, tipo, data, vencimento, obrigação | PK/FK 1:1 da especialização |
 | obra_socios | Obra ↔ Sócio | Percentual e intervalo de vigência | UUID por versão |
 | aporte_cotas | Aporte ↔ Participação | Ordem e valor devido pactuado | UUID; versão histórica e rateio |
@@ -1199,14 +1340,14 @@ As recomendações abaixo tornam a proposta concreta. Não são requisitos aprov
 | D10 | “Realizado”, “saldo projetado” e “caixa” da obra representam o quê? Equipe é custo previsto ou liquidado? Progresso é manual ou calculado? | Preservar realizado/progresso informados; calcular orçamento disponível separadamente do fluxo líquido. Não somar gasto manual a pagamentos nem descontar equipe prevista do caixa | Pode substituir realizado_informado por fonte de custos apropriados ou exigir movimentos de abertura; evita duplicidade financeira e conflito de progresso |
 | D11 | Responsável precisa ter login? Unidade da obra deve existir? Alocação/atividade podem ultrapassar período da obra? Haverá início/desbloqueio/edição de atividade? | Profissional separado de usuário; unidade opcional porém FK válida quando informada; exigir fim >= início. Outras restrições de calendário/vínculo dependem de resposta | Define cadastros, FKs, validação temporal, eventual vínculo profissional-usuário e ações de cronograma |
 | D12 | Toda baixa exige conta/forma? Data de crédito difere da de recebimento? Há pagador terceiro? Aportes precisam de conta? | Contas por identidade; nenhum nome default vira informação comprovada. Manter data única enquanto iguais; pagamentos de obra não recebem conta fictícia | Pode tornar FKs obrigatórias, incluir data_credito/pagador e mudar a apuração de caixa por conta |
-| D13 | Um sócio pode integrar várias obras? Participações mudam/reentram? Qual vigência rege aporte retroativo? Rateio pode ter centavos insuficientes? | Cadastro compartilhável, participações por versão, cotas imutáveis; usar quadro corrente ao emitir. Recomenda-se maiores restos para centavos; saída com saldo pendente exige política | Define identidade, intervalos, algoritmo, cancelamento de aporte e regras de fechamento do quadro societário |
+| D13 | Um sócio pode integrar várias obras? Participações mudam/reentram? Qual vigência rege aporte retroativo? Rateio pode ter centavos insuficientes? | Cadastro compartilhável, participações por versão, cotas imutáveis; o resultado mensal de imóveis/unidades usa regra vigente e maiores restos em centavos, com desempate estável; saldo negativo é carregado no mesmo alvo | As regras de fechamento de participação em aportes/obras permanecem separadas e precisam definir entrada, saída e saldo devedor |
 | D14 | Resolver alerta significa reconhecer, eliminar causa ou concluir uma tarefa? Pode reabrir pendência? | E34 guarda apenas itens que requerem tratamento/resolução; atraso calculado continua aparecendo enquanto existir dívida/prazo. Resolver item não paga dívida | Pode dispensar armazenar alguns mocks, ou exigir associação com a causa e histórico de reconhecimento/reativação |
 | D15 | Compromissos são eventos independentes ou projeções de atividades/pagamentos? Há horário e conclusão? | E35 é opção somente para agenda independente; caso contrário usar consulta e eliminar a entidade | Evita duplicar cronograma/agenda; define DATE vs data-hora e o significado de “atrasado” |
 | D16 — resolvida em 21/10/2026 | Todas as telas com seletor de arquivo terão persistência real nesta entrega | Documento central; imóveis por vínculo especializado e os demais alvos por FKs tipadas; seis categorias patrimoniais aprovadas; referência sem conteúdo somente para legado | Limite de 10 MB; validação de extensão/MIME/assinatura; acesso herdado do recurso pai; retirada lógica e preservação histórica |
 | D17 | Relatório histórico precisa reproduzir nome/endereço/titular da emissão? Imóvel pode trocar de carteira? Contrato pode trocar parte/unidades? | FKs resolvem identidade. Proposta base mantém apresentação cadastral corrente, como hoje; congela partes/vínculos de contrato emitido. Se exigir aparência histórica, acrescentar snapshot documental na emissão ou versões cadastrais | Afeta titularidade temporal e colunas históricas; auditoria sozinha não equivale a um relatório histórico pronto |
 | D18 | Documentos/nome de unidade devem ser únicos em qual escopo? Quais máscaras/tipos são aceitos? Quais opções inativas devem entrar? | Não unicidade de nomes de pessoas; e-mail de contato compartilhável; propor documento único no próprio cadastro de locatários/imobiliárias e nome de unidade por imóvel, sujeitos à validação | Define constraints de unicidade, normalização e dados a reconciliar; não impor unicidade de documento entre papéis diferentes sem cadastro único de pessoas |
 | D19 | Qual fuso/data de negócio, retroatividade e limites de pagamento? O que fazer com datas fixas e sem fuso dos mocks? | Datas DATE para competência/vencimento; instantes UTC para autoria. Não usar agosto de 2026 como default. Valores sem proveniência não viram eventos reais | Afeta conversões, comparação temporal e carga. Datas fictícias não podem gerar histórico verdadeiro por inferência |
-| D20 | Relatório é por emissão ou caixa? Inclui canceladas, acordo e encargos? Dashboards filtram competência/carteira/obra? | Manter XLSX de aluguel emitido enquanto essa for a finalidade; qualquer rateio de desconto/juros por natureza precisa regra própria. Dashboard Locações considera origem operacao até aprovar abrangência comum | Define consultas/agregações, tratamento dos acordos, fontes do resultado e risco de contar despesas de obra em dois painéis |
+| D20 | Relatório é por emissão ou caixa? Inclui canceladas, acordo e encargos? Dashboards filtram competência/carteira/obra? | O resultado mensal de Rateios usa caixa efetivamente recebido/pago e inclui os valores efetivos de juros, multa, desconto e reembolso; demais relatórios continuam sujeitos ao recorte próprio | Define consultas/agregações dos demais relatórios e risco de contar despesas de obra em dois painéis |
 
 ### Permissões proporcionais ao que existe
 
@@ -1390,6 +1531,8 @@ Esta ordem respeita FKs; não representa autorização para executar migrations.
 | 10 | E19 negociacao_parcelas; E31 aporte_pagamentos; E37 documento_vinculos | Negociações, cotas, despesas/pagamentos/diário/documentos |
 | 11 | E17 recebimento_alocacoes | Recebimentos, itens e parcelas |
 | 12 | Índices/garantias cruzadas e consultas | Regras atômicas completas antes de habilitar escrita; projeções e relatórios após fontes conciliadas |
+| 13 | E43 despesa_classificacoes; E44 rateio_regras; E45 rateio_regra_socios; E46 despesa_rateio_unidades | Despesas, imóveis, unidades e sócios; adicionadas na migration `0023_steep_lord_hawal.sql` |
+| 14 | E47 cobranca_item_unidades; E48 rateio_fechamento_versoes; aluguel por unidade em contrato | Composição histórica por unidade e snapshots de apuração/fechamento; migration `0024_rateio_monthly_closures.sql` |
 
 Despesas e obras possuem dependência circular apenas no sentido funcional de especialização: fisicamente `despesas` não aponta para `obra_contratacoes`, então ambas podem ser criadas nessa ordem. A garantia de existência da especialização ao gravar origem de obra é implementada depois que as duas tabelas existem, com transação/trigger apropriados.
 
@@ -1397,7 +1540,7 @@ Despesas e obras possuem dependência circular apenas no sentido funcional de es
 
 | Item solicitado | Onde foi atendido |
 | --- | --- |
-| 1. Lista completa de entidades | Seção 3, E01–E40 (E35 condicionada e não criada) |
+| 1. Lista completa de entidades | Seção 3, E01–E48 (E35 condicionada e não criada) |
 | 2. Campos de cada entidade | Seção 4 + conjuntos comuns explícitos da seção 2.2 |
 | 3. Tipos de dados | Seções 2.1 e 4 |
 | 4. Primary keys | Seção 2.3 e dicionário; duas compostas e uma PK/FK compartilhada |
@@ -1415,7 +1558,7 @@ Despesas e obras possuem dependência circular apenas no sentido funcional de es
 | 16. Mapa de relacionamentos | Seção 13 |
 | 17. Ordem de criação | Seção 14 |
 
-A revisão de modelagem passou a incluir as concessões de autorização da Fase 4. A conferência estrutural cobre 39 tabelas implementadas (E35 permanece condicionada), incluindo autoria, auditoria e invalidação de sessões após mudanças de acesso.
+A revisão de modelagem inclui concessões de autorização, resumos por e-mail, regras de rateio, alocação de cobranças por unidade e snapshots de fechamento mensal. A conferência estrutural cobre 48 tabelas implementadas (E35 permanece condicionada), incluindo autoria, auditoria e invalidação de sessões após mudanças de acesso.
 
 ### Referências do repositório
 

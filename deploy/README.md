@@ -82,6 +82,10 @@ openssl rand -base64 48   # JWT_REFRESH_SECRET
 chown root:locacoes /etc/locacoes/locacoes.env && chmod 640 /etc/locacoes/locacoes.env
 ```
 
+O assistente de ajuda usa `gpt-6-luna` quando `OPENAI_API_KEY` está preenchida. Para ativá-lo, adicione a chave ao arquivo privado `/etc/locacoes/locacoes.env` e reinicie `locacoes-api`; nunca a coloque no frontend nem no pacote versionado. Sem a chave, as orientações revisadas continuam disponíveis.
+
+A integração envia à OpenAI a pergunta, a tela, o contexto recente e os resultados necessários para responder, com limites de tamanho e store: false. As planilhas são processadas localmente. A API valida a sessão, as permissões e a confirmação do usuário antes de cada gravação e registra a alteração na auditoria.
+
 ## 3. Banco de dados
 
 **Levar o banco atual (dados já migrados do cliente).** No computador de origem, pare a API
@@ -187,7 +191,21 @@ rm -f /var/lib/locacoes/locacoes.sqlite-wal /var/lib/locacoes/locacoes.sqlite-sh
 systemctl start locacoes-api locacoes-web
 ```
 
-## 8. Aceite
+## 8. Resumo financeiro diário por e-mail
+
+O envio é interno: o resumo considera usuários ativos com permissão para os assuntos selecionados. Inclui cobranças, recebimentos e estornos, contas a pagar e contratos próximos do término. Configure as credenciais OAuth do Gmail e `GMAIL_SENDER_EMAIL` em `/etc/locacoes/locacoes.env`; use uma conta Google dedicada e mantenha o arquivo protegido (`root:locacoes`, modo `640`). Usuários recebem no e-mail da conta; o Master pode configurar outro endereço na tela de notificações. Endereços cadastrados para locatários são bloqueados pelo serviço. `EMAIL_DAILY_SUMMARY_USER_ALLOWLIST` é uma lista opcional, separada por vírgulas, de contas de usuário autorizadas a receber o resumo; vazia, mantém todos os usuários internos elegíveis.
+
+Depois de configurar a conta Gmail e as credenciais OAuth, instale os arquivos `locacoes-email-resumo.service` e `locacoes-email-resumo.timer` junto com os outros arquivos de `deploy/systemd/`, rode `systemctl daemon-reload` e habilite o timer:
+
+```bash
+systemctl enable --now locacoes-email-resumo.timer
+systemctl start locacoes-email-resumo.service
+journalctl -u locacoes-email-resumo -n 30
+```
+
+O timer verifica os envios a cada minuto. Cada usuário configura horário, fuso e assuntos em Configurações → Notificações por e-mail; o padrão é 08:00 em `America/Sao_Paulo`. O resumo agrega cobranças vencendo nos próximos sete dias e vencidas, novas cobranças e recebimentos/estornos de ontem. Também pode incluir contas a pagar com vencimento em até sete dias ou em atraso e contratos ativos com término nos próximos 30 dias ou até 30 dias ultrapassado. Se não houver conteúdo relevante, nenhum e-mail é enviado. A chave diária no banco evita duplicidade; uma falha pode gerar até duas novas tentativas, espaçadas em dez minutos. Se todos os assuntos estiverem desativados, o resumo fica pausado. Depois de atualizar o timer, execute `systemctl daemon-reload` e `systemctl restart locacoes-email-resumo.timer`. A migration `0022_email_preferences` deve estar aplicada antes de iniciar a API e o agendador.
+
+## 9. Aceite
 
 Antes de liberar aos usuários, execute o roteiro "Aceite após a publicação" de
 `INSTRUCOES-DE-INSTALACAO.md` no endereço publicado e confirme também:

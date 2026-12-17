@@ -1,0 +1,11 @@
+DROP TRIGGER IF EXISTS assistente_solicitacoes_no_delete;
+DROP TRIGGER IF EXISTS assistente_solicitacoes_audit_update;
+DROP TRIGGER IF EXISTS assistente_solicitacoes_status_transition;
+DROP TRIGGER IF EXISTS assistente_solicitacoes_updated_at;
+DROP TRIGGER IF EXISTS assistente_solicitacoes_author_update;
+DROP TRIGGER IF EXISTS assistente_solicitacoes_identity;
+DROP TRIGGER IF EXISTS assistente_solicitacoes_context_update;
+DROP TRIGGER IF EXISTS assistente_solicitacoes_audit_insert;
+DROP TRIGGER IF EXISTS assistente_solicitacoes_author_insert;
+DROP TRIGGER IF EXISTS assistente_solicitacoes_context_insert;
+DROP TABLE IF EXISTS assistente_solicitacoes;

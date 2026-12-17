@@ -15,8 +15,8 @@ export const tenantListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
 }).strict().refine((value) => Boolean(value.page) === Boolean(value.limit), { message: 'page e limit devem ser informados juntos.' });
 
-export const tenantCreateSchema = z.object({
-  tipoPessoa: z.enum(domains.pessoa).default('PJ'),
+const tenantFields = z.object({
+  tipoPessoa: z.enum(domains.pessoa),
   nome: z.string().trim().min(1).max(200),
   documento: z.string().trim().min(1).max(32),
   nomeFantasia: optionalText(200),
@@ -30,7 +30,8 @@ export const tenantCreateSchema = z.object({
   observacoes: optionalText(5000),
 }).strict();
 
-export const tenantPatchSchema = tenantCreateSchema.partial().refine((value) => Object.keys(value).length > 0, { message: 'Informe ao menos um campo.' });
+export const tenantCreateSchema = tenantFields.extend({ tipoPessoa: tenantFields.shape.tipoPessoa.default('PJ') });
+export const tenantPatchSchema = tenantFields.partial().refine((value) => Object.keys(value).length > 0, { message: 'Informe ao menos um campo.' });
 export const tenantIdSchema = z.object({ id: z.string().uuid() }).strict();
 export type TenantListQuery = z.infer<typeof tenantListQuerySchema>;
 export type TenantCreateDto = z.infer<typeof tenantCreateSchema>;

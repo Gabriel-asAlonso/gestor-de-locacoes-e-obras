@@ -13,6 +13,9 @@ import { healthRoutes } from './health/health.routes.ts';
 import { permissionsRoutes } from './permissions/permissions.routes.ts';
 import { registerModules } from './modules/index.ts';
 import { logsRoutes } from './logs/logs.routes.ts';
+import { emailPreferencesRoutes } from './email/preferences.routes.ts';
+import { createAssistantRoutes } from './assistant/assistant.routes.ts';
+import { createOperationalTools } from './assistant/operational-tools.ts';
 
 export function buildApp(): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -36,7 +39,9 @@ export function buildApp(): Hono<AppEnv> {
   api.route('/users', usersRoutes);
   api.route('/permissions', permissionsRoutes);
   api.route('/logs', logsRoutes);
-  registerModules(api);
+  api.route('/email/preferences', emailPreferencesRoutes);
+  const operations = registerModules(api);
+  api.route('/assistant', createAssistantRoutes(createOperationalTools(operations), request => app.fetch(request)));
   app.route('/api', api);
 
   return app;

@@ -1,9 +1,10 @@
+import { businessRoute } from '../modules/business-routes.ts';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../common/types.ts';
 import { created, noContent, ok } from '../common/http.ts';
 import { NotFoundError, ValidationError } from '../common/errors.ts';
-import { readJson, readParams, readQuery } from '../common/validation.ts';
+import { readParams } from '../common/validation.ts';
 import { requireAuth } from '../auth/auth.middleware.ts';
 import { requirePermission } from '../permissions/authorize.middleware.ts';
 import { PERMISSIONS } from '../permissions/permissions.ts';
@@ -13,10 +14,10 @@ import { addLinkedDocument, listLinkedDocuments, retireLinkedDocument } from '..
 
 export const negotiationsRoutes = new Hono<AppEnv>();
 negotiationsRoutes.use('*', requireAuth);
-negotiationsRoutes.get('/', requirePermission(PERMISSIONS.NEGOCIACOES_LER), async (c) => c.json(await listNegotiations(readQuery(c, negotiationListQuerySchema))));
-negotiationsRoutes.get('/:id', requirePermission(PERMISSIONS.NEGOCIACOES_LER), async (c) => { const row = await findNegotiation(readParams(c, negotiationIdSchema).id); if (!row) throw new NotFoundError('Negociação não encontrada.'); return ok(c, row); });
-negotiationsRoutes.post('/', requirePermission(PERMISSIONS.NEGOCIACOES_REGISTRAR), async (c) => created(c, await createNegotiation(await readJson(c, negotiationCreateSchema), { actorId: c.get('user').id })));
-negotiationsRoutes.post('/:id/substituir', requirePermission(PERMISSIONS.NEGOCIACOES_REGISTRAR), async (c) => created(c, await substituteNegotiation(readParams(c, negotiationIdSchema).id, await readJson(c, negotiationSubstituteSchema), { actorId: c.get('user').id })));
+businessRoute(negotiationsRoutes, 'GET', '/', PERMISSIONS.NEGOCIACOES_LER, { query: negotiationListQuerySchema }, async (c, { query }) => c.json(await listNegotiations(query)));
+businessRoute(negotiationsRoutes, 'GET', '/:id', PERMISSIONS.NEGOCIACOES_LER, { params: negotiationIdSchema }, async (c, { params }) => { const row = await findNegotiation(params.id); if (!row) throw new NotFoundError('Negociação não encontrada.'); return ok(c, row); });
+businessRoute(negotiationsRoutes, 'POST', '/', PERMISSIONS.NEGOCIACOES_REGISTRAR, { body: negotiationCreateSchema }, async (c, { body }) => created(c, await createNegotiation(body, { actorId: c.get('user').id })));
+businessRoute(negotiationsRoutes, 'POST', '/:id/substituir', PERMISSIONS.NEGOCIACOES_REGISTRAR, { params: negotiationIdSchema, body: negotiationSubstituteSchema }, async (c, { params, body }) => created(c, await substituteNegotiation(params.id, body, { actorId: c.get('user').id })));
 negotiationsRoutes.get('/:id/documentos', requirePermission(PERMISSIONS.NEGOCIACOES_LER), async (c) => c.json(await listLinkedDocuments({ kind: 'negociacao', id: readParams(c, negotiationIdSchema).id })));
 negotiationsRoutes.post('/:id/documentos', requirePermission(PERMISSIONS.NEGOCIACOES_REGISTRAR), async (c) => { const { id } = readParams(c, negotiationIdSchema); const body = await c.req.parseBody(); if (!(body.arquivo instanceof File)) throw new ValidationError('Informe um arquivo válido.'); return created(c, await addLinkedDocument({ kind: 'negociacao', id }, body.arquivo, { actorId: c.get('user').id })); });
 negotiationsRoutes.delete('/:id/documentos/:documentId', requirePermission(PERMISSIONS.NEGOCIACOES_REGISTRAR), async (c) => { const params = readParams(c, z.object({ id: z.string().uuid(), documentId: z.string().uuid() }).strict()); await retireLinkedDocument({ kind: 'negociacao', id: params.id }, params.documentId, { actorId: c.get('user').id }); return noContent(c); });

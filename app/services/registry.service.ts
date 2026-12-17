@@ -146,10 +146,10 @@ type ContractDto = {
   referenciaPagamento: string | null; periodicidadeReajusteMeses: number | null; multaAtrasoPercentual: string | null;
   jurosMensalPercentual: string | null; canalEnvio: string | null; garantiaTipo: string | null; garantiaDetalhe: string | null;
   regraPrimeiraCobranca: string | null; nomeDocumento: string | null;
-  unidades: Array<{ id: string; nome: string }>; encargos: ContractEncargoDto[];
+  unidades: Array<{ id: string; nome: string; aluguelMensal: string | null }>; encargos: ContractEncargoDto[];
 };
 export type ContractRecord = {
-  databaseId: string; id: string; portfolio: string; property: string; units: string[]; tenant: string; period: string;
+  databaseId: string; id: string; portfolio: string; property: string; units: string[]; unitAllocations: Array<{ databaseId: string; name: string; monthlyRent: number | null }>; tenant: string; period: string;
   rent: number; due: number; adjustment: string; charges: string[]; chargeRules?: ContractChargeRuleShape[]; estado: string;
   startIso?: string; endIso?: string; occupancyDate?: string; purpose?: string; paymentReference?: string; adjustmentIndex?: string;
   adjustmentPeriod?: number; lateFee?: number; monthlyInterest?: number; paymentMethod?: string; deliveryChannel?: string;
@@ -164,7 +164,7 @@ const fmtContractDate = (iso: string) => { const [y, m, d] = iso.split('-'); ret
 
 export const mapContract = (row: ContractDto): ContractRecord => ({
   databaseId: row.id, id: row.codigo, portfolio: row.carteiraNome, property: row.imovelNome,
-  units: row.unidades.map((unit) => unit.nome), tenant: row.locatarioNome,
+  units: row.unidades.map((unit) => unit.nome), unitAllocations: row.unidades.map(unit => ({ databaseId: unit.id, name: unit.nome, monthlyRent: unit.aluguelMensal == null ? null : Number(unit.aluguelMensal) })), tenant: row.locatarioNome,
   period: `${fmtContractDate(row.inicio)} — ${fmtContractDate(row.terminoPrevisto)}`, rent: Number(row.aluguelMensal),
   due: row.diaVencimento, adjustment: row.mesReajuste ? MONTH_NAMES[row.mesReajuste - 1] ?? '' : '', charges: row.encargos.map((item) => item.nome),
   chargeRules: row.encargos.map((item) => ({
@@ -339,9 +339,15 @@ function contractPayload(data: FormData, properties: PropertyRecord[], units: Un
   const tenant = tenants.find((item) => item.id === String(data.get('contractTenant') ?? ''));
   if (!tenant) throw new Error('Selecione um locatário válido.');
   const unidadeIds = data.getAll('contractUnits').map(String).map((code) => units.find((unit) => unit.id === code)?.databaseId).filter((id): id is string => Boolean(id));
+  const alugueisPorUnidade = data.getAll('contractUnits').map(String).map(code => {
+    const unit = units.find(item => item.id === code);
+    if (!unit?.databaseId) return null;
+    const raw = String(data.get(`contractUnitRent_${code}`) ?? '').trim().replace(',', '.');
+    return { unidadeId: unit.databaseId, aluguelMensal: Number(raw).toFixed(2) };
+  }).filter((value): value is { unidadeId: string; aluguelMensal: string } => Boolean(value));
   const rules = JSON.parse(String(data.get('contractRulesJson') ?? '[]')) as ContractChargeRuleShape[];
   return {
-    imovelId: property.databaseId, locatarioId: tenant.databaseId, unidadeIds, ...contractTermsPayload(data),
+    imovelId: property.databaseId, locatarioId: tenant.databaseId, unidadeIds, alugueisPorUnidade, ...contractTermsPayload(data),
     encargos: rules.map((rule) => ({ nome: rule.name, natureza: (rule.name === 'Aluguel' ? 'aluguel' : 'encargo') as 'aluguel' | 'encargo', valorBase: rule.name === 'Aluguel' ? null : (rule.amount > 0 ? Number(rule.amount).toFixed(2) : null) })),
   };
 }
@@ -418,7 +424,7 @@ type PaymentDto = { id: string; dataPagamento: string; valor: string; formaPagam
 type ExpenseDto = {
   id: string; codigo: string; origem: string; fornecedorId: string; fornecedorNome: string; categoriaId: string | null; categoriaNome: string | null;
   descricao: string; valor: string; competencia: string | null; vencimento: string; previsaoPagamento: string | null;
-  alocacaoTipo: string | null; alocacaoReferencia: string | null; tipoLancamento: string | null; recorrencia: string | null;
+  alocacaoTipo: string | null; alocacaoReferencia: string | null; imovelId: string | null; unidadeId: string | null; tipoLancamento: string | null; recorrencia: string | null;
   tipoDocumento: string | null; numeroDocumento: string | null; dataEmissao: string | null; anexoNome: string | null;
   formaPagamentoPrevista: string | null; contaFinanceiraPrevistaId: string | null; contaDescricaoPrevista: string | null; observacoes: string | null;
   pago: string; saldo: string; statusDerivado: string; dataPagamento: string | null; pagamentos: PaymentDto[];
@@ -437,6 +443,7 @@ export type ExpenseRecord = {
   paymentHistory?: Array<{ id: string; dateIso: string; amount: number; method?: string; note?: string; isReversal?: boolean; reversalOfId?: string; reversedById?: string; reversalReason?: string }>;
   allocationType?: string; allocationId?: string; competence?: string; issueDate?: string; documentType?: string;
   documentNumber?: string; plannedDate?: string; entryType?: string; recurrence?: string; attachmentName?: string;
+  propertyDatabaseId?: string; unitDatabaseId?: string;
 };
 
 export const mapSupplier = (row: SupplierDto): SupplierRecord => ({ databaseId: row.id, name: row.nome, phone: row.telefone ?? undefined });
@@ -452,6 +459,7 @@ export const mapExpense = (row: ExpenseDto): ExpenseRecord => {
     paymentMethod: row.formaPagamentoPrevista ? PAYMENT_ENUM_LABELS[row.formaPagamentoPrevista] : undefined,
     financialAccount: row.contaDescricaoPrevista ?? undefined, notes: row.observacoes ?? undefined, openPaymentIds,
     allocationType: row.alocacaoTipo ?? undefined, allocationId: row.alocacaoReferencia ?? undefined,
+    propertyDatabaseId: row.imovelId ?? undefined, unitDatabaseId: row.unidadeId ?? undefined,
     competence: row.competencia ?? undefined, plannedDate: row.previsaoPagamento ?? undefined,
     issueDate: row.dataEmissao ?? undefined, documentType: row.tipoDocumento ?? undefined,
     documentNumber: row.numeroDocumento ?? undefined, entryType: row.tipoLancamento ?? undefined,
@@ -825,7 +833,8 @@ export const registryService = {
     return mapContract(row);
   },
   async updateContract(databaseId: string, data: FormData) {
-    const row = await apiClient.request<ContractDto>(`/contratos/${databaseId}`, { method: 'PATCH', body: JSON.stringify(contractTermsPayload(data)) });
+    const alugueisPorUnidade = JSON.parse(String(data.get('contractUnitRentsJson') ?? '[]')) as Array<{ unidadeId: string; aluguelMensal: string }>;
+    const row = await apiClient.request<ContractDto>(`/contratos/${databaseId}`, { method: 'PATCH', body: JSON.stringify({ ...contractTermsPayload(data), alugueisPorUnidade }) });
     return mapContract(row);
   },
   async listCharges(search = ''): Promise<ChargeBundle[]> {

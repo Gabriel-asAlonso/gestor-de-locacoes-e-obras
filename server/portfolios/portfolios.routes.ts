@@ -1,17 +1,16 @@
+import { businessRoute } from '../modules/business-routes.ts';
 import { Hono } from 'hono';
 import type { AppEnv } from '../common/types.ts';
 import { created, ok } from '../common/http.ts';
 import { NotFoundError } from '../common/errors.ts';
-import { readJson, readParams, readQuery } from '../common/validation.ts';
 import { requireAuth } from '../auth/auth.middleware.ts';
-import { requirePermission } from '../permissions/authorize.middleware.ts';
 import { PERMISSIONS } from '../permissions/permissions.ts';
 import { portfolioCreateSchema, portfolioIdSchema, portfolioListQuerySchema, portfolioPatchSchema } from './dto.ts';
 import { createPortfolio, findPortfolio, listPortfolios, updatePortfolio } from './portfolios.service.ts';
 
 export const portfoliosRoutes = new Hono<AppEnv>();
 portfoliosRoutes.use('*', requireAuth);
-portfoliosRoutes.get('/', requirePermission(PERMISSIONS.CARTEIRAS_LER), async (c) => c.json(await listPortfolios(readQuery(c, portfolioListQuerySchema))));
-portfoliosRoutes.get('/:id', requirePermission(PERMISSIONS.CARTEIRAS_LER), async (c) => { const row = await findPortfolio(readParams(c, portfolioIdSchema).id); if (!row) throw new NotFoundError('Carteira não encontrada.'); return ok(c, row); });
-portfoliosRoutes.post('/', requirePermission(PERMISSIONS.CARTEIRAS_CRIAR), async (c) => created(c, await createPortfolio(await readJson(c, portfolioCreateSchema), { actorId: c.get('user').id })));
-portfoliosRoutes.patch('/:id', requirePermission(PERMISSIONS.CARTEIRAS_EDITAR), async (c) => ok(c, await updatePortfolio(readParams(c, portfolioIdSchema).id, await readJson(c, portfolioPatchSchema), { actorId: c.get('user').id })));
+businessRoute(portfoliosRoutes, 'GET', '/', PERMISSIONS.CARTEIRAS_LER, { query: portfolioListQuerySchema }, async (c, { query }) => c.json(await listPortfolios(query)));
+businessRoute(portfoliosRoutes, 'GET', '/:id', PERMISSIONS.CARTEIRAS_LER, { params: portfolioIdSchema }, async (c, { params }) => { const row = await findPortfolio(params.id); if (!row) throw new NotFoundError('Carteira não encontrada.'); return ok(c, row); });
+businessRoute(portfoliosRoutes, 'POST', '/', PERMISSIONS.CARTEIRAS_CRIAR, { body: portfolioCreateSchema }, async (c, { body }) => created(c, await createPortfolio(body, { actorId: c.get('user').id })));
+businessRoute(portfoliosRoutes, 'PATCH', '/:id', PERMISSIONS.CARTEIRAS_EDITAR, { params: portfolioIdSchema, body: portfolioPatchSchema }, async (c, { params, body }) => ok(c, await updatePortfolio(params.id, body, { actorId: c.get('user').id })));
